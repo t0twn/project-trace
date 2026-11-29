@@ -30,19 +30,49 @@ function marker(node?: RootContent) {
 type SpecNode = { id: string; title: string; source: Source; description: string; parent?: string }
 export type Requirement = SpecNode & { operation: string; scenarios: SpecNode[] }
 
+export type RequirementRename = { from: string; to: string; source: Source }
+
 export async function readSpec(root: string, file: string, graph: Graph, archived = false) {
   const path = portablePath(root, file)
   const original = await readFile(file, 'utf8')
   const { children } = parse(original)
   const requirements: Requirement[] = []
+  const renames: RequirementRename[] = []
+  let renameFrom: { title: string; source: Source } | undefined
+  const incompleteRename = () => {
+    if (renameFrom) graph.issue('RENAMED requirement FROM needs a matching TO', renameFrom.source, archived ? 'warning' : 'error')
+    renameFrom = undefined
+  }
   let operation = 'CURRENT'
   let requirement: Requirement | undefined
   let block: SpecNode | undefined
   const used = new Set<string>()
   for (const [index, node] of children.entries()) {
     if (node.type === 'heading' && node.depth <= 2) {
+      incompleteRename()
       operation = /^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements\s*$/i.exec(plain(node))?.[1]?.toUpperCase() ?? 'CURRENT'
       requirement = block = undefined
+    }
+    if (operation === 'RENAMED' && (node.type === 'list' || node.type === 'paragraph')) {
+      const paragraphs = node.type === 'list' ? node.children.flatMap(item => item.children) : [node]
+      for (const paragraph of paragraphs) {
+        if (paragraph.type !== 'paragraph') continue
+        for (const [offset, line] of plain(paragraph).split('\n').entries()) {
+          const pair = /^(FROM|TO):\s*###\s*Requirement:\s*(.+?)\s*$/.exec(line.trim())
+          if (!pair) continue
+          const location = { path, line: (paragraph.position?.start.line ?? 1) + offset }
+          const title = pair[2].replace(/[ \t]+#+$/, '').trim()
+          if (pair[1] === 'FROM') {
+            incompleteRename()
+            renameFrom = { title, source: location }
+          } else if (renameFrom) {
+            renames.push({ from: renameFrom.title, to: title, source: renameFrom.source })
+            renameFrom = undefined
+          } else {
+            graph.issue('RENAMED requirement TO needs a matching FROM', location, archived ? 'warning' : 'error')
+          }
+        }
+      }
     }
     const heading = node.type === 'heading' ? plain(node) : ''
     const kind = node.type === 'heading' && node.depth === 3 && /^Requirement:\s*/i.test(heading)
@@ -56,7 +86,7 @@ export async function readSpec(root: string, file: string, graph: Graph, archive
       const schema = kind === 'requirement' ? requirementId : scenarioId
       if (!id || !schema.safeParse(id).success) {
         graph.issue(`Expected a stable ${kind} ID comment immediately after the heading`, location,
-          archived ? 'warning' : id ? 'error' : 'warning')
+          archived ? 'warning' : 'error')
         continue
       }
       if (used.has(id)) {
@@ -79,7 +109,8 @@ export async function readSpec(root: string, file: string, graph: Graph, archive
       block.description += original.slice(node.position.start.offset, node.position.end.offset) + '\n'
     }
   }
-  return requirements
+  incompleteRename()
+  return { requirements, renames }
 }
 
 export async function readTasks(root: string, file: string, graph: Graph) {

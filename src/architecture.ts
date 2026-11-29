@@ -1,6 +1,8 @@
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LikeC4 } from 'likec4'
+import { rootSourceWorkspace } from './architecture-workspace.ts'
 import { exists } from './files.ts'
 import { key } from './graph.ts'
 import type { Graph, Source } from './graph.ts'
@@ -8,17 +10,19 @@ import { id, portablePath } from './schema.ts'
 import type { Config } from './schema.ts'
 
 export async function readArchitecture(root: string, config: Config, graph: Graph) {
-  const folder = join(root, config.architecture)
+  const folder = resolve(root, config.architecture)
   if (!await exists(folder)) {
     graph.issue('LikeC4 directory does not exist', { path: config.architecture })
     return
   }
-  const c4 = await LikeC4.fromWorkspace(folder, { printErrors: false, logger: false })
+  const workspace = folder === root ? await rootSourceWorkspace(root) : folder
+  const original = (path: string) => join(folder, relative(workspace, path))
+  const c4 = await LikeC4.fromWorkspace(workspace, { printErrors: false, logger: false })
   try {
     for (const [severity, list] of [['error', c4.getErrors()], ['warning', c4.getWarnings()]] as const) {
       for (const diagnostic of list) {
         graph.issue(diagnostic.message, {
-          path: portablePath(root, diagnostic.sourceFsPath),
+          path: portablePath(root, original(diagnostic.sourceFsPath)),
           line: diagnostic.range.start.line + 1,
         }, severity)
       }
@@ -38,7 +42,7 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
     const location = (target: Parameters<typeof c4.languageServices.locate>[0]): Source => {
       const located = c4.languageServices.locate(target)
       return located && located.uri.startsWith('file:')
-        ? { path: portablePath(root, fileURLToPath(located.uri)), line: located.range.start.line + 1 }
+        ? { path: portablePath(root, original(fileURLToPath(located.uri))), line: located.range.start.line + 1 }
         : fallback
     }
     const traceId = (value: string | string[] | undefined, generated: string, source: Source) => {
@@ -75,7 +79,17 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       }
     }
     const name = c4.projects().find(item => item === config.likec4_project) ?? c4.projects()[0]
-    return { folder, projectFolder: c4.languageServices.project(name).folder.fsPath, name, viewIds: [...model.views()].map(view => String(view.id)) }
+    const projectFolder = original(c4.languageServices.project(name).folder.fsPath)
+    let modelFiles: Set<string> | undefined
+    if (folder === root) {
+      modelFiles = new Set(c4.documentPaths().map(file => relative(workspace, file)))
+      for (const projectId of c4.projects()) {
+        const path = c4.projectsManager.getProject(projectId).configUri.fsPath
+        if (await exists(path)) modelFiles.add(relative(workspace, path))
+      }
+    }
+    const modelDigest = createHash('sha256').update(JSON.stringify(model.$data).replaceAll(workspace, folder)).digest('hex')
+    return { folder, projectFolder, name, modelFiles, modelDigest, viewIds: [...model.views()].map(view => String(view.id)) }
   } finally {
     await c4.dispose()
   }

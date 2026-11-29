@@ -36,8 +36,15 @@ export function splitPaths(output: string) {
 
 export type Commit = { id: string; title: string; trailer: Record<string, string[]>; files: string[] }
 
-export function readCommits(root: string): Commit[] {
+export function functionalSubject(subject: string) {
+  return /^(?:feat|fix)(?:\([^)]+\))?!?:\s/i.test(subject)
+}
+
+export function readCommits(root: string, implementationPaths: string[]): Commit[] {
   if (!head(root)) return []
+  const implementationCommits = new Set(implementationPaths.length
+    ? git(root, '--literal-pathspecs', 'log', '--full-history', '--format=%H', 'HEAD', '--', ...implementationPaths).trim().split('\n')
+    : [])
   const commits: Commit[] = []
   const fields = git(root, 'log', '-z', '--format=%H%x00%s%x00%(trailers:only,unfold)', 'HEAD').split('\0')
   for (let index = 0; index + 2 < fields.length; index += 3) {
@@ -47,9 +54,9 @@ export function readCommits(root: string): Commit[] {
       const parts = /^(Task|Change|Requirement):\s*(\S+)\s*$/i.exec(line)
       if (parts) (trailer[parts[1].toLowerCase()] ??= []).push(parts[2])
     }
-    if (!Object.keys(trailer).length) continue
+    if (!Object.keys(trailer).length && !implementationCommits.has(id) && !functionalSubject(title)) continue
     const files = splitPaths(git(root, 'diff-tree', '--root', '--first-parent', '-m', '--no-commit-id',
-      '--name-only', '-r', '-z', id, '--'))
+      '--name-only', '--no-renames', '-r', '-z', id, '--'))
     commits.push({ id, title, trailer, files })
   }
   return commits

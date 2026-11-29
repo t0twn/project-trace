@@ -172,3 +172,86 @@ test('verification records invalid evidence and stops if a command changes its c
   await rm(join(root, 'unexpected.txt'))
   assert.equal(title(report(root), 'test', 'TEST-ADD').verification, 'invalid')
 })
+
+test('missing stable IDs fail normal validation and CI before an uncovered scenario can be skipped', async t => {
+  const root = await demo(t)
+  const file = join(root, canon)
+  await writeFile(file, (await readFile(file, 'utf8')) + '\n#### Scenario: Missing coverage\n\n- **THEN** the second task is saved\n')
+  git(root, 'commit', '-am', 'spec: add acceptance condition')
+  for (const command of [['validate'], ['ci', 'run'], ['ci', 'gate', '--milestone', 'MVP', '--require-ci']]) {
+    const { issues } = JSON.parse(pt(root, [...command, '--json'], 1))
+    assert.ok(issues.some((issue: { severity: string; message: string }) =>
+      issue.severity === 'error' && issue.message.includes('stable scenario ID')))
+  }
+  await writeFile(file, (await readFile(file, 'utf8')).replace('<!-- id: REQ-ADD -->', ''))
+  assert.match(pt(root, ['validate', '--json'], 1), /stable requirement ID/)
+})
+
+test('a scenario-only task verifies its requirement in coverage, the matrix and the CI gate', async t => {
+  const root = await demo(t)
+  const file = join(root, archive, 'trace.yaml')
+  await writeFile(file, (await readFile(file, 'utf8')).replace('    capabilities: [CAP-LIST]\n    requirements: [REQ-ADD]\n', ''))
+  git(root, 'commit', '-am', 'spec: link task through its scenario')
+  pt(root, ['ci', 'run', '--milestone', 'MVP'])
+  const coverage = JSON.parse(pt(root, ['coverage', '--milestone', 'MVP', '--check', '--json']))
+  assert.equal(coverage.find((row: { requirement: { id: string } }) => row.requirement.id === 'REQ-ADD').state, 'verified')
+  assert.match(pt(root, ['matrix', '--milestone', 'MVP']), /REQ-ADD.*SCN-ADD.*verified.*TASK-ADD/)
+  pt(root, ['ci', 'gate', '--milestone', 'MVP', '--require-ci'])
+})
+
+test('a reused capability aggregates only the requirements in the selected milestone', async t => {
+  const root = await demo(t)
+  const later = join(root, 'openspec/changes/extend-list')
+  await mkdir(join(later, 'specs/extra'), { recursive: true })
+  await writeFile(join(later, 'specs/extra/spec.md'), '## ADDED Requirements\n\n### Requirement: Extra behavior\n<!-- id: REQ-EXTRA -->\n\n#### Scenario: Later case\n<!-- id: SCN-EXTRA -->\n')
+  await writeFile(join(later, 'tasks.md'), '- [ ] TASK-EXTRA Extend the capability\n')
+  await writeFile(join(later, 'trace.yaml'), `change: extend-list
+milestone: TARGET
+capabilities:
+  - id: CAP-LIST
+    name: Manage persistent tasks
+    requirements: [REQ-EXTRA]
+tasks:
+  - id: TASK-EXTRA
+    capabilities: [CAP-LIST]
+    verifies: [SCN-EXTRA]
+`)
+  pt(root, ['validate', '--strict'])
+  pt(root, ['verify', '--milestone', 'MVP'])
+  assert.equal(title(report(root, '--milestone', 'MVP'), 'capability', 'CAP-LIST').state, 'verified')
+  assert.equal(title(report(root, '--milestone', 'TARGET'), 'capability', 'CAP-LIST').state, 'planned')
+  assert.notEqual(title(report(root), 'capability', 'CAP-LIST').state, 'verified')
+  // The same requirement can be in MVP through a different capability.
+  const manifest = join(root, archive, 'trace.yaml')
+  await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('requirements: [REQ-READY]', 'requirements: [REQ-READY, REQ-EXTRA]'))
+  pt(root, ['verify', '--milestone', 'MVP'])
+  const mvp = report(root, '--milestone', 'MVP')
+  assert.equal(title(mvp, 'capability', 'CAP-LIST').state, 'verified')
+  assert.ok(mvp.nodes.some(n => n.id === 'REQ-EXTRA'))
+  assert.ok(!mvp.edges.some(e => e.from === 'capability:CAP-LIST' && e.to === 'requirement:REQ-EXTRA'))
+})
+
+test('OpenSpec FROM/TO renames preserve IDs, scenarios, evidence and change links through archive', async t => {
+  const root = await demo(t)
+  const folder = join(root, 'openspec/changes/rename-list')
+  const delta = join(folder, 'specs/tasklist/spec.md')
+  await mkdir(join(folder, 'specs/tasklist'), { recursive: true })
+  const oldName = 'Persistent task list'
+  const newName = 'Durable task list'
+  await writeFile(delta, `## RENAMED Requirements\n\n- FROM: \`### Requirement: ${oldName}\`\n- TO: \`### Requirement: ${newName}\`\n`)
+  const assertRenamed = () => {
+    pt(root, ['validate', '--strict'])
+    const r = report(root)
+    assert.equal(title(r, 'requirement', 'REQ-ADD').title, newName)
+    assert.ok(r.edges.some(edge => edge.from === 'change:rename-list' && edge.type === 'changes' && edge.to === 'requirement:REQ-ADD'))
+    assert.equal(title(r, 'scenario', 'SCN-ADD').archived, false)
+  }
+  assertRenamed()
+  pt(root, ['verify', '--milestone', 'MVP'])
+  pt(root, ['coverage', '--milestone', 'MVP', '--check'])
+  const canonical = join(root, canon)
+  await writeFile(canonical, (await readFile(canonical, 'utf8')).replace(oldName, newName))
+  assertRenamed()
+  await rename(folder, join(root, 'openspec/changes/archive/2026-12-01-rename-list'))
+  assertRenamed()
+})

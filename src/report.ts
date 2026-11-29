@@ -23,7 +23,28 @@ export type Coverage = {
   scenarios: Array<{ id: string; title: string; tests: Key[]; state: State }>
 }
 
-export function milestoneScope(project: Project, milestone?: string) {
+// A capability can acquire different requirements and architecture links in
+// later changes. Keep the declarations that belong to this milestone.
+function capabilityScope(project: Project, milestone?: string) {
+  const targets = new Map<Key, Set<Key>>()
+  if (!milestone) return targets
+  for (const { trace } of project.changes.values()) {
+    if (!trace || trace.milestone !== milestone) continue
+    for (const capability of trace.capabilities) {
+      const from = key('capability', capability.id)
+      const links = targets.get(from) ?? new Set<Key>()
+      for (const id of capability.requirements) links.add(key('requirement', id))
+      for (const id of capability.components) links.add(key('component', id))
+      for (const id of capability.relations) links.add(key('relation', id))
+      for (const id of capability.domains) links.add(key('domain', id))
+      for (const id of capability.decisions) links.add(key('decision', id))
+      targets.set(from, links)
+    }
+  }
+  return targets
+}
+
+export function milestoneScope(project: Project, milestone?: string, capabilities = capabilityScope(project, milestone)) {
   const { graph } = project
   if (!milestone) return new Set(graph.nodes.keys())
   const target = key('milestone', milestone)
@@ -34,16 +55,14 @@ export function milestoneScope(project: Project, milestone?: string) {
   for (const change of graph.in(target, 'targets')) {
     scope.add(change)
     for (const child of graph.in(change, 'part_of')) scope.add(child)
-    const record = project.changes.get(graph.nodes.get(change)!.id)?.trace
-    for (const capability of record?.capabilities ?? []) {
-      for (const id of capability.requirements) scope.add(key('requirement', id))
-      for (const id of capability.components) scope.add(key('component', id))
-      for (const id of capability.relations) scope.add(key('relation', id))
-    }
+  }
+  for (const targets of capabilities.values()) {
+    for (const target of targets) scope.add(target)
   }
   for (const from of scope) {
     for (const type of includes) {
       for (const to of graph.out(from, type)) {
+        if (capabilities.has(from) && type !== 'part_of' && !capabilities.get(from)!.has(to)) continue
         if (type === 'part_of' && to.startsWith('change:')) continue
         if (from.startsWith('commit:') && type !== 'touches') continue
         scope.add(to)
@@ -83,7 +102,9 @@ export async function reportContext(project: Project, ciOnly = false) {
 export function computeReport(project: Project, base: Snapshot, evidence: Map<Key, Evidence>,
   agents: Map<Key, AgentEvent[]>, milestone?: string, sessions: AgentSession[] = []) {
   const { graph, activeScenarioOwner } = project
-  const scope = milestoneScope(project, milestone)
+  const capabilities = capabilityScope(project, milestone)
+  const scope = milestoneScope(project, milestone, capabilities)
+  const inProjection = (from: Key, to: Key) => scope.has(to) && (capabilities.get(from)?.has(to) ?? true)
   const statuses = new Map<Key, Detail>()
 
   const testState = (test: Key): TestState => {
@@ -129,11 +150,14 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
     return result
   }
 
+  const scenarioKeys = (target: Key) => graph.in(target, 'scenario_of').filter(node => !graph.nodes.get(node)?.archived)
   const relatedTasks = (target: Key) => {
     const parents = [...graph.in(target, 'satisfies'), ...graph.in(target, 'provided_by'), ...graph.in(target, 'uses')]
+      .filter(parent => inProjection(parent, target))
     const requirement = graph.out(target, 'scenario_of')
-    return [...new Set([target, ...parents, ...requirement].flatMap(to => graph.in(to, 'implements'))
-      .concat(graph.in(target, 'expects')))].filter(task => task.startsWith('task:') && scope.has(task))
+    const implementsTarget = [target, ...parents, ...requirement].flatMap(to => graph.in(to, 'implements'))
+    const expectsScenario = [target, ...scenarioKeys(target)].flatMap(scenario => graph.in(scenario, 'expects'))
+    return [...new Set([...implementsTarget, ...expectsScenario])].filter(task => task.startsWith('task:') && scope.has(task))
   }
   const completed = (task: Key) => ['implemented', 'verified'].includes(taskDetails(task).state)
 
@@ -151,7 +175,6 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
     return { state, tasks, tests }
   }
 
-  const scenarioKeys = (target: Key) => graph.in(target, 'scenario_of').filter(node => !graph.nodes.get(node)?.archived)
   const scenariosOf = (requirement: Key) => scenarioKeys(requirement).map(scenario => testsFor(scenario))
 
   for (const node of graph.nodes.values()) {
@@ -164,8 +187,8 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
     let groups = [testsFor(node.key)]
     if (node.kind === 'requirement') groups = scenariosOf(node.key)
     if (node.kind === 'capability') {
-      groups = graph.out(node.key, 'satisfies').flatMap(scenariosOf)
-        .concat(graph.out(node.key, 'uses').filter(relation => scope.has(relation)).map(relation => testsFor(relation)))
+      groups = graph.out(node.key, 'satisfies').filter(requirement => inProjection(node.key, requirement)).flatMap(scenariosOf)
+        .concat(graph.out(node.key, 'uses').filter(relation => inProjection(node.key, relation)).map(relation => testsFor(relation)))
     }
     if (node.kind === 'component') {
       const scenarios = new Set(tasks.flatMap(task => graph.out(task, 'expects')).filter(scenario => scope.has(scenario)))
@@ -214,7 +237,7 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
     nodes,
     edges: graph.edges.filter(edge => edge.type === 'depends_on'
       ? (scope.has(edge.from) || dependencies.has(edge.from)) && (scope.has(edge.to) || dependencies.has(edge.to))
-      : scope.has(edge.from) && scope.has(edge.to)),
+      : scope.has(edge.from) && scope.has(edge.to) && (edge.type === 'part_of' || inProjection(edge.from, edge.to))),
     issues: graph.issues,
     coverage,
     progress: {

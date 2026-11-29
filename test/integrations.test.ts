@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -236,4 +236,65 @@ if (args[1] === 'list' && value('--workflow') === 'project-trace.yml') {
   await inspect(entry => entry.state === 'planned')
   const output = pt(user, ['matrix', '--milestone', 'MVP'])
   assert.match(output, /REQ-READY.*cli_to_planner.*TEST-READY/)
+})
+
+test('functional changes require a task in Git hooks and in CI across the submitted range', async t => {
+  const root = await project(t)
+  pt(root, ['hook', 'install', 'git', '--executable', cli])
+  const base = git(root, 'rev-parse', 'HEAD')
+  await writeFile(join(root, 'src/planner.mjs'), (await readFile(join(root, 'src/planner.mjs'), 'utf8')) + '\n')
+  git(root, 'add', 'src/planner.mjs')
+  const missing = call(root, 'git', ['commit', '-m', 'update planner', '-m', 'Requirement: REQ-READY'], 1)
+  assert.match(missing.stderr, /require a Task trailer/)
+  git(root, 'commit', '--no-verify', '-m', 'update planner')
+  const unlinked = git(root, 'rev-parse', 'HEAD')
+  const info = data(root, ['inspect', 'commit', unlinked])
+  assert.ok(info.edges.some((edge: { type: string; to: string }) => edge.type === 'touches' && edge.to === 'file:src/planner.mjs'))
+  assert.match(pt(root, ['ci', 'run', '--json'], 1), /requires a valid Task trailer/)
+  await writeFile(join(root, 'README.md'), 'Documentation only\n')
+  git(root, 'commit', '-am', 'docs: describe planner')
+  assert.match(pt(root, ['ci', 'gate', '--milestone', 'MVP', '--base', base, '--json'], 1), /requires a valid Task trailer/)
+  pt(root, ['ci', 'run', '--milestone', 'MVP', '--base', unlinked])
+  pt(root, ['ci', 'gate', '--milestone', 'MVP', '--require-ci', '--base', unlinked])
+  git(root, 'switch', '-c', 'planner-slice')
+  await writeFile(join(root, 'src/planner.mjs'), (await readFile(join(root, 'src/planner.mjs'), 'utf8')) + '// traced change\n')
+  git(root, 'commit', '-am', 'feat: update planner', '-m', 'Task: TASK-READY')
+  git(root, 'switch', 'main')
+  git(root, 'merge', '--no-ff', '--no-edit', 'planner-slice')
+  pt(root, ['ci', 'run', '--milestone', 'MVP'])
+})
+
+test('native views support the repository root and reuse architecture generations across unrelated edits', async t => {
+  const root = await project(t)
+  const before = data(root, ['likec4'])
+  await writeFile(join(root, 'src/another.mjs'), 'export const ready = true\n')
+  assert.equal(data(root, ['likec4']).workspace, before.workspace)
+  const model = join(root, 'docs/architecture/model.c4')
+  await writeFile(model, (await readFile(model, 'utf8')).replace('CSV Exporter', 'CSV Writer'))
+  const updated = data(root, ['likec4'])
+  assert.notEqual(updated.workspace, before.workspace)
+  await utimes(before.workspace, new Date(0), new Date(0))
+  assert.equal(data(root, ['likec4']).workspace, updated.workspace)
+  await assert.rejects(readFile(before.layouts), { code: 'ENOENT' })
+  const config = join(root, 'trace.config.yaml')
+  await writeFile(config, (await readFile(config, 'utf8')).replace('docs/architecture', '.'))
+  git(root, 'add', '.')
+  git(root, 'commit', '-m', 'test: use root architecture', '-m', 'Task: TASK-ADD')
+  pt(root, ['validate', '--strict'])
+  const initial = data(root, ['likec4'])
+  await writeFile(join(root, 'src/another.mjs'), 'export const ready = false\n')
+  assert.equal(data(root, ['likec4']).workspace, initial.workspace)
+  git(root, 'commit', '-am', 'test: update example code', '-m', 'Task: TASK-ADD')
+  pt(root, ['ci', 'run', '--milestone', 'MVP'])
+  pt(root, ['ci', 'gate', '--milestone', 'MVP', '--require-ci'])
+  const generated = data(root, ['likec4'])
+  const views = JSON.parse(await readFile(generated.layouts, 'utf8'))
+  assert.ok(views.find((v: { id: string }) => v.id === 'projectTraceTarget').diagram.nodes.some((n: { title: string }) => n.title === 'CSV Writer'))
+  pt(root, ['validate', '--strict'])
+  pt(root, ['sync'])
+  const source = await LikeC4.fromWorkspace(root, { logger: false })
+  try {
+    assert.deepEqual(source.getErrors(), [])
+    assert.equal(source.documentCount(), 1)
+  } finally { await source.dispose() }
 })

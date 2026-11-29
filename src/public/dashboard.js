@@ -7,6 +7,7 @@ let report
 let selection
 let tab = 'architecture'
 let requestNumber = 0
+let loading = false
 let reportDigest
 
 function element(tag, value, className) {
@@ -219,6 +220,8 @@ function render() {
 }
 
 async function load(quiet = false) {
+  if (quiet && loading) return
+  loading = true
   const request = ++requestNumber
   if (!quiet) summary.textContent = 'Loading project…'
   try {
@@ -248,6 +251,8 @@ async function load(quiet = false) {
       summary.textContent = error.message
       reportDigest = undefined
     }
+  } finally {
+    if (request === requestNumber) loading = false
   }
 }
 

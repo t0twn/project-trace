@@ -7,8 +7,9 @@ import { z } from 'zod'
 import { evidenceSchema, matches, provenanceSchema, saveEvidence, snapshot } from './evidence.ts'
 import type { Evidence, Provenance, Snapshot } from './evidence.ts'
 import { atomicWrite, prepareState } from './files.ts'
-import { git, head } from './git.ts'
+import { functionalSubject, git, head } from './git.ts'
 import { key } from './graph.ts'
+import { implementationPaths } from './project.ts'
 import type { Project } from './project.ts'
 
 const gitRevision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
@@ -30,6 +31,29 @@ export function ciSource(provider?: string, run?: string) {
   return provenanceSchema.parse({
     provider: provider ?? 'ci', run: run ?? process.env.CI_PIPELINE_ID ?? process.env.BUILD_BUILDID ?? randomUUID(),
   })
+}
+
+export function checkCommitTasks(project: Project, base?: string) {
+  const revision = head(project.root)
+  if (!revision) return
+  let range = [revision + '^!']
+  if (base) {
+    const start = /^0{40}$|^0{64}$/.test(base) ? undefined :
+      git(project.root, 'rev-parse', '--verify', '--end-of-options', base + '^{commit}').trim()
+    range = start ? [start + '..' + revision] : [revision]
+  } else {
+    const [, parent, secondParent] = git(project.root, 'rev-list', '--parents', '-1', revision).trim().split(' ')
+    if (secondParent) range = [parent + '..' + revision]
+  }
+  const revisions = new Set(git(project.root, 'rev-list', '--no-merges', ...range).trim().split('\n'))
+  const paths = implementationPaths(project)
+  for (const commit of project.graph.of('commit')) {
+    if (!revisions.has(commit.id) || project.graph.out(commit.key, 'implements').some(to => to.startsWith('task:'))) continue
+    const touched = project.graph.out(commit.key, 'touches').some(to => paths.has(project.graph.nodes.get(to)!.id))
+    if ((touched || functionalSubject(commit.title)) && git(project.root, 'ls-tree', '--name-only', commit.id, '--', 'trace.config.yaml').trim()) {
+      project.graph.issue(`Functional commit ${commit.id.slice(0, 12)} requires a valid Task trailer`)
+    }
+  }
 }
 
 export function requireCleanCiCheckout(project: Project) {

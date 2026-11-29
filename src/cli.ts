@@ -17,7 +17,7 @@ import { z } from 'zod'
 import { agentSessions, clients, recordHook } from './agents.ts'
 import { exists } from './files.ts'
 import { installAgentHooks, installGitHooks, runGitHook } from './hooks.ts'
-import { ciSource, importBundle, pullGitHub, requireCleanCiCheckout, writeBundle } from './ci.ts'
+import { checkCommitTasks, ciSource, importBundle, pullGitHub, requireCleanCiCheckout, writeBundle } from './ci.ts'
 import { nativeViews } from './native-views.ts'
 import { watch } from './watch.ts'
 import { matrix, matrixCsv } from './matrix.ts'
@@ -44,12 +44,12 @@ const help = `Usage: project-trace [-C directory] <command> [options]
   agents               List native agent sessions and task assignments
   hook install git|codex|claude [--executable PATH]
                        Register Git or native agent hooks in this repository
-  ci run [--milestone ID] [--out FILE]
+  ci run [--milestone ID] [--out FILE] [--base REV]
                        Run checks in a clean checkout and export test evidence
   ci import FILE       Import an evidence bundle from a trusted CI runner
   ci pull RUN [--repo OWNER/REPO]
                        Import a GitHub Actions artifact using gh
-  ci gate --milestone ID [--require-ci]
+  ci gate --milestone ID [--require-ci] [--base REV]
                        Require verified behavior and architecture interactions
   likec4               Generate native target, milestone and progress views
   watch [--interval SECONDS] [--github OWNER/REPO] [--workflow FILE]
@@ -83,6 +83,7 @@ const options = {
   port: { type: 'string' },
   executable: { type: 'string' },
   out: { type: 'string' },
+  base: { type: 'string' },
   provider: { type: 'string' },
   run: { type: 'string' },
   repo: { type: 'string' },
@@ -104,7 +105,7 @@ const commands: Record<string, Array<keyof typeof options>> = {
   task: ['agent', 'json'],
   agents: ['json'],
   hook: ['executable', 'json'],
-  ci: ['milestone', 'test', 'change', 'out', 'provider', 'run', 'repo', 'require-ci', 'json'],
+  ci: ['base', 'milestone', 'test', 'change', 'out', 'provider', 'run', 'repo', 'require-ci', 'json'],
   likec4: ['json'],
   watch: ['interval', 'github', 'workflow'],
   commit: ['message', 'task'],
@@ -221,6 +222,7 @@ async function main() {
   const ciRun = ciOperation === 'run'
   const verificationBase = command === 'verify' || ciRun ? await snapshot(root) : undefined
   const project = await loadProject(root)
+  if (ciRun || ciOperation === 'gate') checkCommitTasks(project, values.base)
   if (command === 'validate') {
     showIssues(project, values.json)
     const valid = values.strict ? !project.graph.issues.length : !hasErrors(project)

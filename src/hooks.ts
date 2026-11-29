@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { atomicWrite, exists } from './files.ts'
-import { git } from './git.ts'
+import { functionalSubject, git, splitPaths } from './git.ts'
 import type { AgentClient } from './agents.ts'
-import { loadProject } from './project.ts'
+import { implementationPaths, loadProject } from './project.ts'
 import type { Project } from './project.ts'
 import { formatSource, key } from './graph.ts'
 import { buildReport } from './report.ts'
@@ -106,10 +106,20 @@ export async function runGitHook(root: string, event: string, args: string[]) {
       const match = /^(Task|Change|Requirement):\s*(.*)$/i.exec(line)
       return match ? [{ kind: match[1].toLowerCase() as 'task' | 'change' | 'requirement', id: match[2] }] : []
     })
-    if (event === 'commit-msg' && !references.length) return
     const staged = await stagedProject(root)
     if (!staged) return
     check(staged)
+    if (event === 'commit-msg' && !references.some(ref => ref.kind === 'task')) {
+      const paths = implementationPaths(staged)
+      const files = splitPaths(git(root, 'diff', '--cached', '--no-renames', '--name-only', '-z'))
+      const subject = (await readFile(resolve(root, args[0]), 'utf8')).trimStart().split('\n')[0]
+      const mergeMessage = resolve(root, git(root, 'rev-parse', '--git-path', 'MERGE_MSG').trimEnd())
+      const merge = resolve(root, args[0]) === mergeMessage ||
+        await exists(resolve(root, git(root, 'rev-parse', '--git-path', 'MERGE_HEAD').trimEnd()))
+      if (!merge && (functionalSubject(subject) || files.some(file => paths.has(file)))) {
+        throw new Error('Functional commits require a Task trailer naming a tracked task')
+      }
+    }
     const changes = new Set(references.filter(reference => reference.kind === 'change').map(reference => reference.id))
     for (const ref of references) {
       const target = key(ref.kind, ref.id)

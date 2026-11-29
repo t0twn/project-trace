@@ -6,12 +6,13 @@ import { Graph, key } from './graph.ts'
 import type { Key, Kind, Source } from './graph.ts'
 import { readCommits } from './git.ts'
 import { readNotes, readSpec, readTasks } from './markdown.ts'
-import type { Requirement } from './markdown.ts'
+import type { Requirement, RequirementRename } from './markdown.ts'
 import { changeId, portablePath, readConfig, readYaml, traceSchema } from './schema.ts'
 import type { TestDefinition, Trace } from './schema.ts'
 
 type Change = {
   id: string; folder: string; source: Source; archived: boolean; trace?: Trace; requirements: Requirement[]
+  renames: RequirementRename[]
   tasks: Awaited<ReturnType<typeof readTasks>>
 }
 export type Project = {
@@ -44,7 +45,7 @@ function sameRequirement(left: Requirement, right: Requirement) {
 async function loadChange(root: string, folder: string, id: string, archived: boolean, graph: Graph): Promise<Change> {
   const manifest = join(folder, 'trace.yaml')
   const source = { path: portablePath(root, folder) }
-  const change: Change = { id, folder, source, archived, requirements: [], tasks: [] }
+  const change: Change = { id, folder, source, archived, requirements: [], renames: [], tasks: [] }
   const tasks = join(folder, 'tasks.md')
   const hasTasks = await exists(tasks)
   if (await exists(manifest)) {
@@ -61,9 +62,72 @@ async function loadChange(root: string, folder: string, id: string, archived: bo
   }
   if (hasTasks && (!archived || change.trace)) change.tasks = await readTasks(root, tasks, graph)
   for (const file of await listFiles(join(folder, 'specs'), isSpec)) {
-    change.requirements.push(...await readSpec(root, file, graph, archived))
+    const spec = await readSpec(root, file, graph, archived)
+    change.requirements.push(...spec.requirements)
+    change.renames.push(...spec.renames)
   }
   return change
+}
+
+// Rename pairs refer to titles, scoped to their specification. Resolve the stable ID
+// before projecting active deltas or attaching archived changes to the graph.
+function resolveRenames(changes: Change[], canonical: Map<string, Requirement>, graph: Graph) {
+  const names = new Map<string, Set<string>>()
+  const nameKey = (source: Source, title: string) => JSON.stringify([specPath(source), title])
+  const remember = (source: Source, title: string, id: string) => {
+    const key = nameKey(source, title)
+    const ids = names.get(key) ?? new Set<string>()
+    ids.add(id)
+    names.set(key, ids)
+  }
+  for (const record of [...canonical.values(), ...changes.flatMap(change => change.requirements)]) {
+    remember(record.source, record.title, record.id)
+  }
+  let pending = changes.flatMap(change => change.renames)
+  const resolved = new Map<RequirementRename, string>()
+  while (pending.length) {
+    const unresolved = []
+    for (const rename of pending) {
+      const { from, to, source } = rename
+      const ids = new Set([...(names.get(nameKey(source, from)) ?? []), ...(names.get(nameKey(source, to)) ?? [])])
+      if (ids.size !== 1) {
+        unresolved.push(rename)
+        continue
+      }
+      const [id] = ids
+      remember(source, from, id)
+      remember(source, to, id)
+      resolved.set(rename, id)
+    }
+    if (pending.length === unresolved.length) break
+    pending = unresolved
+  }
+  for (const change of changes) {
+    const finalNames = new Map<string, RequirementRename>()
+    for (const rename of change.renames) {
+      const id = resolved.get(rename)
+      if (!id) {
+        graph.issue(`Cannot resolve a unique requirement for rename from "${rename.from}" to "${rename.to}"`,
+          rename.source, change.archived ? 'warning' : 'error')
+      } else {
+        finalNames.set(id, rename)
+      }
+    }
+    for (const [id, rename] of finalNames) {
+      const modified = change.requirements.find(record => record.id === id)
+      if (modified) {
+        if (modified.title !== rename.to) graph.issue(`Expected renamed title "${rename.to}" for ${id}`, modified.source)
+        continue
+      }
+      const record = canonical.get(id)
+      if (!change.archived && !record) {
+        graph.issue(`Cannot rename unavailable requirement ${id}`, rename.source)
+        continue
+      }
+      change.requirements.push({ id, title: rename.to, operation: 'RENAMED', source: rename.source,
+        description: record?.description ?? '', scenarios: [] })
+    }
+  }
 }
 
 function addRequirement(graph: Graph, requirement: Requirement, archived: boolean, replace = false) {
@@ -199,10 +263,15 @@ function addFileLink(graph: Graph, from: Key, path: string, type: string) {
   graph.link(from, type, file.key)
 }
 
+export function implementationPaths(project: Project) {
+  return new Set(project.graph.edges.filter(edge => edge.type === 'touches' && edge.from.startsWith('task:'))
+    .map(edge => project.graph.nodes.get(edge.to)!.id))
+}
+
 function linkCommits(project: Project) {
   const { graph, root } = project
   const kinds = { task: 'implements', change: 'belongs_to', requirement: 'implements' } as const
-  for (const commit of readCommits(root)) {
+  for (const commit of readCommits(root, [...implementationPaths(project)])) {
     const node = graph.add('commit', commit.id, commit.title)
     const declaredChanges = commit.trailer.change ?? []
     for (const kind of Object.keys(kinds) as (keyof typeof kinds)[]) {
@@ -240,7 +309,7 @@ export async function loadProject(root: string, options: { history?: boolean } =
   await readNotes(root, join(root, config.glossary), await listFiles(join(root, config.decisions), isMarkdown), graph)
   const canonical = new Map<string, Requirement>()
   for (const file of await listFiles(join(openspec, 'specs'), isSpec)) {
-    for (const requirement of await readSpec(root, file, graph)) {
+    for (const requirement of (await readSpec(root, file, graph)).requirements) {
       canonical.set(requirement.id, requirement)
       addRequirement(graph, requirement, false)
     }
@@ -258,6 +327,7 @@ export async function loadProject(root: string, options: { history?: boolean } =
       changes.push(await loadChange(root, path, id, archived, graph))
     }
   }
+  resolveRenames(changes, canonical, graph)
   const activeRequirements = new Map<string, Source>()
   for (const change of changes.filter(change => !change.archived)) {
     for (const requirement of change.requirements) {
@@ -277,7 +347,7 @@ export async function loadProject(root: string, options: { history?: boolean } =
           if (removed || !current.has(scenario)) graph.nodes.get(scenario)!.archived = true
         }
       }
-      if (!syncedAdd) addRequirement(graph, requirement, removed, replacing)
+      if (!syncedAdd) addRequirement(graph, requirement, removed, replacing || (!!sameFile && requirement.operation === 'RENAMED'))
       for (const scenario of requirement.scenarios) {
         project.activeScenarioOwner.set(key('scenario', scenario.id), key('change', change.id))
       }

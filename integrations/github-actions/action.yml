@@ -28,6 +28,7 @@ runs:
       env:
         TRACE_PROJECT: ${{ inputs.project-directory }}
         TRACE_MILESTONE: ${{ inputs.milestone }}
+        TRACE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         TRACE_GATE: ${{ inputs.gate }}
       run: |
         tool_root="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
@@ -35,11 +36,12 @@ runs:
         output="$RUNNER_TEMP/project-trace-${GITHUB_JOB}-${GITHUB_RUN_ATTEMPT}/evidence.json"
         echo "output=$output" >> "$GITHUB_OUTPUT"
         args=()
+        if [[ -n "$TRACE_BASE" ]]; then args+=(--base "$TRACE_BASE"); fi
         if [[ -n "$TRACE_MILESTONE" ]]; then args+=(--milestone "$TRACE_MILESTONE"); fi
         "$tool" -C "$TRACE_PROJECT" validate
         "$tool" -C "$TRACE_PROJECT" ci run "${args[@]}" --out "$output"
         if [[ "$TRACE_GATE" == true && -n "$TRACE_MILESTONE" ]]; then
-          "$tool" -C "$TRACE_PROJECT" ci gate --milestone "$TRACE_MILESTONE" --require-ci
+          "$tool" -C "$TRACE_PROJECT" ci gate "${args[@]}" --require-ci
         fi
     - name: Upload trace evidence
       if: ${{ !cancelled() && steps.verify.outputs.output != '' }}
