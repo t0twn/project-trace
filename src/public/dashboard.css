@@ -13,9 +13,15 @@ button[aria-pressed="true"] { background: #163d6b; border-color: #163d6b; color:
 #summary { color: #40566e; min-height: 1.5em; overflow-wrap: anywhere; }
 .content { display: grid; grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); gap: 1rem; align-items: start; }
 section, aside { background: white; border: 1px solid #dbe3ec; border-radius: .6rem; min-width: 0; padding: 1.15rem; overflow-wrap: anywhere; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .55rem; }
 .card { text-align: left; display: grid; gap: .22rem; align-content: center; width: 100%; }
+.card[aria-pressed="true"] { background: #e9f2ff; border-color: #2563a6; color: #172437; }
+.graph-scroll { overflow: auto; background: #f5f8fc; border: 1px solid #dbe3ec; border-radius: .45rem; }
+.graph { isolation: isolate; position: relative; display: flex; align-items: center; justify-content: center; gap: 3rem; min-width: 100%; width: max-content; padding: 1rem 2rem; }
+.graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+.graph-column { display: grid; grid-template-columns: 11rem; gap: .7rem; }
 .list { margin: 0; padding: 0; display: grid; gap: .5rem; list-style: none; }
+.requirement + .requirement { margin-top: 1.2rem; }
+.requirement .list { margin: .5rem 0 0 1rem; }
 .id, .note { color: #475d73; font-size: .86rem; }
 .state { font-size: .78rem; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: #475569; }
 [data-state="failed"] { color: #b42318; }

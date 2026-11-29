@@ -3,6 +3,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfm } from 'micromark-extension-gfm'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import type { RootContent } from 'mdast'
+import { exists } from './files.ts'
 import type { Graph, Source } from './graph.ts'
 import { portablePath, requirementId, scenarioId, taskId } from './schema.ts'
 
@@ -12,7 +13,11 @@ export function plain(node: { value?: string; children?: readonly unknown[] }): 
 }
 
 export async function markdown(file: string) {
-  return fromMarkdown(await readFile(file, 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
+  return parse(await readFile(file, 'utf8'))
+}
+
+function parse(content: string) {
+  return fromMarkdown(content, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
 }
 
 function source(path: string, node: RootContent): Source {
@@ -27,12 +32,13 @@ export type Requirement = SpecNode & { operation: string; scenarios: SpecNode[] 
 
 export async function readSpec(root: string, file: string, graph: Graph, archived = false) {
   const path = portablePath(root, file)
-  const { children } = await markdown(file)
   const original = await readFile(file, 'utf8')
+  const { children } = parse(original)
   const requirements: Requirement[] = []
   let operation = 'CURRENT'
   let requirement: Requirement | undefined
   let block: SpecNode | undefined
+  const used = new Set<string>()
   for (const [index, node] of children.entries()) {
     if (node.type === 'heading' && node.depth <= 2) {
       operation = /^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements\s*$/i.exec(plain(node))?.[1]?.toUpperCase() ?? 'CURRENT'
@@ -53,6 +59,11 @@ export async function readSpec(root: string, file: string, graph: Graph, archive
           archived ? 'warning' : id ? 'error' : 'warning')
         continue
       }
+      if (used.has(id)) {
+        graph.issue(`Duplicate ${kind} ID ${id}`, location, archived ? 'warning' : 'error')
+        continue
+      }
+      used.add(id)
       const record = { id, title: heading.slice(heading.indexOf(':') + 1).trim(), source: location, description: '' }
       if (kind === 'requirement') {
         requirement = { ...record, operation, scenarios: [] }
@@ -73,9 +84,10 @@ export async function readSpec(root: string, file: string, graph: Graph, archive
 
 export async function readTasks(root: string, file: string, graph: Graph) {
   const path = portablePath(root, file)
-  const { children } = await markdown(file)
+  const content = await readFile(file, 'utf8')
+  const { children } = parse(content)
   const tasks: Array<{ id: string; title: string; completed: boolean; source: Source }> = []
-  const originalLines = (await readFile(file, 'utf8')).split(/\r?\n/)
+  const originalLines = content.split(/\r?\n/)
   for (const list of children) {
     if (list.type !== 'list') continue
     for (const item of list.children) {
@@ -99,7 +111,6 @@ export async function readTasks(root: string, file: string, graph: Graph) {
 }
 
 export async function readNotes(root: string, glossary: string, decisions: string[], graph: Graph) {
-  const { exists } = await import('./files.ts')
   if (await exists(glossary)) {
     const { children } = await markdown(glossary)
     const path = portablePath(root, glossary)

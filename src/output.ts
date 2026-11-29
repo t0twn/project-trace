@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { atomicWrite } from './files.ts'
+import { atomicWrite, prepareState } from './files.ts'
 import type { Key, Kind } from './graph.ts'
 import type { Report, State } from './report.ts'
 
@@ -78,7 +78,7 @@ export function dependencyDiagram(report: Report) {
 }
 
 export async function sync(root: string, report: Report) {
-  const folder = join(root, '.project-trace')
+  const folder = await prepareState(root)
   const file = join(folder, 'index.json')
   await Promise.all([
     atomicWrite(file, JSON.stringify(report, null, 2) + '\n'),

@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { readArchitecture } from './architecture.ts'
 import { exists, entries, isMissing, listFiles } from './files.ts'
@@ -24,6 +24,21 @@ export type Project = {
 
 const isSpec = (file: string) => file === 'spec.md'
 const isMarkdown = (file: string) => file.endsWith('.md')
+const specPath = (source: Source) => source.path.split('/specs/').at(-1)
+
+function sameContent(left: Pick<Requirement, 'title' | 'description'>, right: Pick<Requirement, 'title' | 'description'>) {
+  return left.title === right.title && normalize(left.description) === normalize(right.description)
+}
+
+function normalize(value: string) {
+  return value.replaceAll('\r\n', '\n').split('\n').map(line => line.trimEnd()).join('\n').trim()
+}
+
+function sameRequirement(left: Requirement, right: Requirement) {
+  return specPath(left.source) === specPath(right.source) && sameContent(left, right) &&
+    left.scenarios.length === right.scenarios.length && left.scenarios.every(scenario =>
+      right.scenarios.some(candidate => candidate.id === scenario.id && sameContent(scenario, candidate)))
+}
 
 async function loadChange(root: string, folder: string, id: string, archived: boolean, graph: Graph): Promise<Change> {
   const manifest = join(folder, 'trace.yaml')
@@ -158,7 +173,13 @@ function linkChange(project: Project, change: Change) {
     if (test.relations.length && test.kind === 'unit') {
       graph.issue(`${from} must be integration or e2e to verify a relationship`, change.source)
     }
-    for (const id of test.verifies) checkedLink(from, 'verifies', 'scenario', id)
+    for (const id of test.verifies) {
+      const current = graph.nodes.get(key('scenario', id))
+      const original = change.requirements.flatMap(requirement => requirement.scenarios).find(scenario => scenario.id === id)
+      const historic = change.archived && current && (current.archived || (original &&
+        !sameContent(original, { title: current.title, description: current.description ?? '' })))
+      checkedLink(from, historic ? 'verified_historically' : 'verifies', 'scenario', id)
+    }
     for (const id of test.components) checkedLink(from, 'verifies', 'component', id)
     for (const id of test.relations) checkedLink(from, 'verifies', 'relation', id)
     for (const path of test.files) addFileLink(graph, from, path, 'defined_in')
@@ -209,12 +230,15 @@ export async function loadProject(root: string): Promise<Project> {
   }
   const openspec = join(root, 'openspec')
   const changeRoot = join(openspec, 'changes')
-  const architecture = await readArchitecture(root, config, graph).catch(error =>
+  await readArchitecture(root, config, graph).catch(error =>
     graph.issue((error as Error).message, { path: config.architecture }))
-  void architecture
   await readNotes(root, join(root, config.glossary), await listFiles(join(root, config.decisions), isMarkdown), graph)
+  const canonical = new Map<string, Requirement>()
   for (const file of await listFiles(join(openspec, 'specs'), isSpec)) {
-    for (const requirement of await readSpec(root, file, graph)) addRequirement(graph, requirement, false)
+    for (const requirement of await readSpec(root, file, graph)) {
+      canonical.set(requirement.id, requirement)
+      addRequirement(graph, requirement, false)
+    }
   }
   const changes: Change[] = []
   for (const [folder, archived] of [[changeRoot, false], [join(changeRoot, 'archive'), true]] as const) {
@@ -237,15 +261,18 @@ export async function loadProject(root: string): Promise<Project> {
         continue
       }
       activeRequirements.set(requirement.id, requirement.source)
-      const replacing = requirement.operation === 'MODIFIED' && graph.nodes.has(key('requirement', requirement.id))
+      const existing = canonical.get(requirement.id)
+      const sameFile = existing && specPath(requirement.source) === specPath(existing.source)
+      const syncedAdd = requirement.operation === 'ADDED' && existing && sameRequirement(requirement, existing)
+      const removed = requirement.operation === 'REMOVED'
+      const replacing = !!sameFile && (requirement.operation === 'MODIFIED' || removed)
       if (replacing) {
         const current = new Set(requirement.scenarios.map(scenario => key('scenario', scenario.id)))
         for (const scenario of graph.in(key('requirement', requirement.id), 'scenario_of')) {
-          if (!current.has(scenario)) graph.nodes.get(scenario)!.archived = true
+          if (removed || !current.has(scenario)) graph.nodes.get(scenario)!.archived = true
         }
       }
-      const archived = requirement.operation === 'REMOVED'
-      addRequirement(graph, requirement, archived, replacing)
+      if (!syncedAdd) addRequirement(graph, requirement, removed, replacing)
       for (const scenario of requirement.scenarios) {
         project.activeScenarioOwner.set(key('scenario', scenario.id), key('change', change.id))
       }

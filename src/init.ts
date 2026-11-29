@@ -1,8 +1,8 @@
 import { constants } from 'node:fs'
-import { copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { exists, listFiles } from './files.ts'
+import { listFiles, prepareState } from './files.ts'
 import { addFiles, commitFiles, git, gitRoot } from './git.ts'
 import { portablePath } from './schema.ts'
 
@@ -15,14 +15,12 @@ export async function initialize(directory: string, options: { commit: boolean; 
   if (!gitRoot(root)) git(root, 'init', '-b', 'main')
   const top = gitRoot(root)
   if (top !== root) throw new Error(`Use the repository root ${top} to initialize tracking`)
-  const files = (await listFiles(scaffold, () => true)).map(source => ({ source, path: portablePath(scaffold, source) }))
-  if (options.skill) files.push({ source: skill, path: `.${options.skill === 'codex' ? 'agents' : 'claude'}/skills/project-trace/SKILL.md` })
-  const state = join(root, '.project-trace')
-  await mkdir(state, { recursive: true })
-  const stateIgnore = join(state, '.gitignore')
-  if (!await exists(stateIgnore)) await writeFile(stateIgnore, '*\n', { flag: 'wx' }).catch(error => {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  const files = (await listFiles(scaffold, () => true)).map(source => {
+    const path = portablePath(scaffold, source)
+    return { source, path: path === 'gitignore.template' ? '.gitignore' : path }
   })
+  if (options.skill) files.push({ source: skill, path: `.${options.skill === 'codex' ? 'agents' : 'claude'}/skills/project-trace/SKILL.md` })
+  await prepareState(root)
   const created: string[] = []
   const candidates: string[] = []
   for (const { source, path } of files) {
@@ -34,6 +32,7 @@ export async function initialize(directory: string, options: { commit: boolean; 
       candidates.push(path)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (!(await lstat(target)).isFile()) continue
       const tracked = git(root, '--literal-pathspecs', 'ls-files', '--', path).trim()
       const committed = headContains(root, path)
       if (!committed && await readFile(target).then(data => readFile(source).then(original => data.equals(original)))) {

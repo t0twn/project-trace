@@ -59,6 +59,7 @@ export async function fingerprint(root: string) {
   const hash = createHash('sha256')
   const files = new Set(splitPaths(git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')))
   for (const path of [...files].sort()) {
+    if (path.startsWith('.project-trace/')) continue
     const file = join(root, path)
     const stat = await lstat(file).catch(error => {
       if (isMissing(error)) return null

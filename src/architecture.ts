@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { LikeC4 } from 'likec4'
 import { exists } from './files.ts'
 import { key } from './graph.ts'
@@ -34,16 +35,23 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
     const model = await c4.computedModel(config.likec4_project)
     const componentIds = new Map<string, string>()
     const fallback: Source = { path: config.architecture }
-    const traceId = (value: string | string[] | undefined, generated: string) => {
+    const location = (target: Parameters<typeof c4.languageServices.locate>[0]): Source => {
+      const located = c4.languageServices.locate(target)
+      return located && located.uri.startsWith('file:')
+        ? { path: portablePath(root, fileURLToPath(located.uri)), line: located.range.start.line + 1 }
+        : fallback
+    }
+    const traceId = (value: string | string[] | undefined, generated: string, source: Source) => {
       if (value === undefined) return generated
       if (id.safeParse(value).success) return value as string
-      graph.issue('LikeC4 metadata traceId must be a single stable identifier', fallback)
+      graph.issue('LikeC4 metadata traceId must be a single stable identifier', source)
       return generated
     }
     for (const component of model.elements()) {
-      const stable = traceId(component.getMetadata('traceId'), component.id)
+      const source = location({ element: component.id, projectId: component.projectId })
+      const stable = traceId(component.getMetadata('traceId'), component.id, source)
       componentIds.set(component.id, stable)
-      graph.add('component', stable, component.title, { source: fallback })
+      graph.add('component', stable, component.title, { source })
     }
     for (const component of model.elements()) {
       if (component.parent) {
@@ -55,12 +63,13 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       const from = componentIds.get(relation.source.id)!
       const to = componentIds.get(relation.target.id)!
       const metadata = relation.getMetadata('traceId')
-      const stable = traceId(metadata, relation.id)
-      const node = graph.add('relation', stable, relation.title || `${from} → ${to}`, { source: fallback })
+      const source = location({ relation: relation.id, projectId: config.likec4_project ?? c4.projects()[0] })
+      const stable = traceId(metadata, relation.id, source)
+      const node = graph.add('relation', stable, relation.title || `${from} → ${to}`, { source })
       graph.link(node.key, 'source', key('component', from))
       graph.link(node.key, 'target', key('component', to))
       if (metadata === undefined) {
-        graph.issue(`Add metadata traceId to ${from} → ${to} to reference it from trace.yaml`, fallback, 'warning')
+        graph.issue(`Add metadata traceId to ${from} → ${to} to reference it from trace.yaml`, source, 'warning')
       }
     }
   } finally {

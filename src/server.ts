@@ -15,6 +15,9 @@ export async function serve(root: string, port: number) {
       response.writeHead(status, { 'Content-Type': type })
       response.end(body)
     }
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(request.headers.host ?? '')) {
+      return send(400, 'text/plain', 'Invalid host')
+    }
     if (request.method !== 'GET') return send(405, 'text/plain', 'Method not allowed')
     try {
       const address = new URL(request.url ?? '/', 'http://127.0.0.1')

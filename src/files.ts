@@ -45,3 +45,14 @@ export async function atomicWrite(path: string, text: string) {
     await rm(temporary, { force: true })
   }
 }
+
+export async function prepareState(root: string) {
+  const folder = join(root, '.project-trace')
+  await mkdir(folder, { recursive: true })
+  try {
+    await writeFile(join(folder, '.gitignore'), '*\n', { flag: 'wx' })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  return folder
+}

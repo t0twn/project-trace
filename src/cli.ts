@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { agentEvent, verify } from './evidence.ts'
+import { agentEvent, snapshot, verify } from './evidence.ts'
 import { commitFiles, gitRoot } from './git.ts'
 import { formatSource, key, kinds } from './graph.ts'
 import type { Kind } from './graph.ts'
@@ -129,6 +129,7 @@ async function main() {
     await serve(root, integer(values.port, 4173, 65535, '--port'))
     return 0
   }
+  const verificationBase = command === 'verify' ? await snapshot(root) : undefined
   const project = await loadProject(root)
   if (command === 'validate') {
     showIssues(project, values.json)
@@ -152,7 +153,7 @@ async function main() {
       if (!tests.some(([, test]) => test.id === id)) throw new Error(`Unknown or out-of-scope test ${id}`)
     }
     if (!tests.length) throw new Error('No tests match the requested scope')
-    const results = await verify(project, tests.map(([, definition]) => definition))
+    const results = await verify(project, tests.map(([, definition]) => definition), verificationBase!)
     print(results, () => results.map(run => `${run.test} ${run.result}${run.reason ? ' · ' + run.reason : ''}`).join('\n'))
     return results.every(run => run.result === 'passed') ? 0 : 1
   }
@@ -192,8 +193,10 @@ async function main() {
   }
   if (command === 'status') {
     print(report, () => {
-      const rows = report.nodes.filter(node => node.state && !node.archived).map(node =>
+      const rows = report.nodes.filter(node => node.state && (!node.archived ||
+        ['task', 'test', 'capability'].includes(node.kind))).map(node =>
         `${(node.verification ?? node.state!).padEnd(13)} ${node.kind.padEnd(12)} ${node.id} · ${node.title}` +
+        (node.archived ? ' [archived]' : '') +
         (node.blockers?.length ? ' (waiting for ' + node.blockers.map(blocker => blocker.slice(5)).join(', ') + ')' : '') +
         (node.agents?.length ? ' [' + node.agents.map(event => event.agent).join(', ') + ']' : ''))
       return ['Revision ' + (report.snapshot.commit?.slice(0, 12) ?? 'uncommitted') +

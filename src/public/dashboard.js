@@ -7,6 +7,7 @@ let report
 let selection
 let tab = 'architecture'
 let requestNumber = 0
+let diagramResize
 
 function element(tag, value, className) {
   const node = document.createElement(tag)
@@ -26,15 +27,13 @@ function card(node, subtitle) {
     button.append(state)
   }
   button.addEventListener('click', () => {
+    const fromDetail = detail.contains(button)
     selection = node.key
     renderDetail()
     for (const item of view.querySelectorAll('button[data-key]')) {
       item.setAttribute('aria-pressed', String(item.dataset.key === selection))
     }
-    for (const item of detail.querySelectorAll('button[data-key]')) {
-      item.setAttribute('aria-pressed', String(item.dataset.key === selection))
-    }
-    if (detail.contains(button)) detail.querySelector('h2').focus()
+    if (fromDetail) detail.querySelector('h2').focus()
   })
   button.dataset.key = node.key
   return button
@@ -42,6 +41,80 @@ function card(node, subtitle) {
 
 const findNode = key => report.nodes.find(node => node.key === key)
 const outgoing = (key, type) => report.edges.find(edge => edge.from === key && edge.type === type)?.to
+
+function architecture() {
+  const components = report.nodes.filter(node => node.kind === 'component')
+  if (!components.length) return element('p', 'No components in this view.', 'note')
+  const relations = report.nodes.filter(node => node.kind === 'relation').map(relation => ({
+    relation, from: outgoing(relation.key, 'source'), to: outgoing(relation.key, 'target'),
+  }))
+  const remaining = new Map(components.map(node => [node.key, 0]))
+  const ranks = new Map(remaining)
+  for (const { from, to } of relations) {
+    if (from !== to) remaining.set(to, (remaining.get(to) ?? 0) + 1)
+  }
+  const queue = components.filter(node => remaining.get(node.key) === 0).map(node => node.key)
+  for (let index = 0; index < queue.length; index++) {
+    const source = queue[index]
+    for (const { from, to } of relations) {
+      if (source !== from || from === to) continue
+      ranks.set(to, Math.max(ranks.get(to) ?? 0, ranks.get(from) + 1))
+      remaining.set(to, remaining.get(to) - 1)
+      if (remaining.get(to) === 0) queue.push(to)
+    }
+  }
+
+  const scroller = element('div', '', 'graph-scroll')
+  const graph = element('div', '', 'graph')
+  const canvas = element('canvas')
+  canvas.setAttribute('aria-hidden', 'true')
+  graph.append(canvas)
+  scroller.append(graph)
+  const columns = new Map()
+  const buttons = new Map()
+  for (const node of components) {
+    const rank = ranks.get(node.key)
+    if (!columns.has(rank)) columns.set(rank, element('div', '', 'graph-column'))
+    const button = card(node)
+    buttons.set(node.key, button)
+    columns.get(rank).append(button)
+  }
+  for (const rank of [...columns.keys()].sort((left, right) => left - right)) graph.append(columns.get(rank))
+  const draw = () => {
+    const context = canvas.getContext('2d')
+    const area = graph.getBoundingClientRect()
+    const scale = window.devicePixelRatio || 1
+    canvas.width = Math.ceil(area.width * scale)
+    canvas.height = Math.ceil(area.height * scale)
+    context.scale(scale, scale)
+    const colors = { verified: '#18723d', failed: '#b42318', blocked: '#6938a7', implemented: '#175895' }
+    for (const { relation, from, to } of relations) {
+      const a = buttons.get(from)?.getBoundingClientRect()
+      const b = buttons.get(to)?.getBoundingClientRect()
+      if (!a || !b) continue
+      const rightward = b.left > a.left
+      const sameColumn = a.left === b.left
+      const ax = (rightward || sameColumn ? a.right : a.left) - area.left
+      const bx = (rightward ? b.left : b.right) - area.left
+      const ay = a.top + a.height / 2 - area.top - (from === to ? 8 : 0)
+      const by = b.top + b.height / 2 - area.top + (from === to ? 8 : 0)
+      const direction = rightward ? 1 : -1
+      const bend = Math.max(16, Math.abs(bx - ax) * .45)
+      context.strokeStyle = colors[relation.state] || '#7790aa'
+      context.lineWidth = 2
+      context.beginPath()
+      context.moveTo(ax, ay)
+      context.bezierCurveTo(ax + (sameColumn ? bend : direction * bend), ay, bx - direction * bend, by, bx, by)
+      context.lineTo(bx - direction * 6, by - 4)
+      context.moveTo(bx, by)
+      context.lineTo(bx - direction * 6, by + 4)
+      context.stroke()
+    }
+  }
+  diagramResize = new ResizeObserver(draw)
+  diagramResize.observe(graph)
+  return scroller
+}
 
 function list(parent, nodes, subtitle) {
   if (!nodes.length) {
@@ -86,12 +159,11 @@ function renderDetail() {
 
 function render() {
   if (!report) return
+  diagramResize?.disconnect()
   view.replaceChildren()
   if (tab === 'architecture') {
     view.append(element('h2', report.milestone ? report.milestone + ' architecture' : 'Target architecture'))
-    const cards = element('div', '', 'cards')
-    for (const item of report.nodes.filter(node => node.kind === 'component')) cards.append(card(item))
-    view.append(cards, element('h3', 'Interactions'))
+    view.append(architecture(), element('h3', 'Interactions'))
     list(view, report.nodes.filter(node => node.kind === 'relation'), node =>
       [outgoing(node.key, 'source'), outgoing(node.key, 'target')].map(id => findNode(id)?.title || '?').join(' → '))
   }
@@ -103,8 +175,10 @@ function render() {
   if (tab === 'coverage') {
     view.append(element('h2', 'Requirement coverage'))
     for (const item of report.coverage) {
-      view.append(element('h3', item.requirement.title))
-      list(view, item.scenarios.map(scenario => findNode('scenario:' + scenario.id)).filter(Boolean))
+      const group = element('article', '', 'requirement')
+      group.append(card(item.requirement))
+      list(group, item.scenarios.map(scenario => findNode('scenario:' + scenario.id)).filter(Boolean))
+      view.append(group)
     }
     if (!report.coverage.length) view.append(element('p', 'No tracked requirements in this view.', 'note'))
   }

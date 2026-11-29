@@ -43,7 +43,7 @@ export function milestoneScope(project: Project, milestone?: string) {
     for (const type of includes) {
       for (const to of graph.out(from, type)) {
         if (type === 'part_of' && to.startsWith('change:')) continue
-        if (from.startsWith('commit:')) continue
+        if (from.startsWith('commit:') && type !== 'touches') continue
         scope.add(to)
       }
     }
@@ -58,10 +58,8 @@ export function milestoneScope(project: Project, milestone?: string) {
 }
 
 export async function buildReport(project: Project, milestone?: string) {
-  const { graph } = project
-  const [base, evidence, agents] = await Promise.all([
-    snapshot(project.root), verificationEvidence(project), activeAgents(project),
-  ])
+  const base = await snapshot(project.root)
+  const [evidence, agents] = await Promise.all([verificationEvidence(project, base), activeAgents(project)])
   return computeReport(project, base, evidence, agents, milestone)
 }
 
