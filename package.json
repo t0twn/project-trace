@@ -1,6 +1,6 @@
 {
   "name": "project-trace",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Trace requirements, architecture, changes, code and verification in Git projects",
   "type": "module",
   "bin": {
@@ -9,7 +9,8 @@
   "files": [
     "dist",
     "scaffold",
-    "skills"
+    "skills",
+    "integrations"
   ],
   "engines": {
     "node": ">=24.0.0"

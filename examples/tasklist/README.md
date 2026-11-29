@@ -25,3 +25,12 @@ git worktree add ../TasklistDemo tasklist-demo
 ```
 
 During development, the second slice was blocked until the first task had a checked box and a reachable Git commit. Each test failed against the incomplete CLI, passed after implementation, and passed again after its task commit and OpenSpec archive.
+
+The standalone branch also contains the `NEXT` milestone and its `blocked` command. It preserves the failing CI test, implementation commit and OpenSpec archive for that slice. Run the full branch example with the two CI gates below.
+
+```sh
+./dist/cli.js -C ../TasklistDemo ci run --provider demo-ci --run tasklist-validation
+./dist/cli.js -C ../TasklistDemo ci gate --milestone MVP --require-ci
+./dist/cli.js -C ../TasklistDemo ci gate --milestone NEXT --require-ci
+./dist/cli.js -C ../TasklistDemo likec4
+```

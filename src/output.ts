@@ -2,6 +2,9 @@ import { join } from 'node:path'
 import { atomicWrite, prepareState } from './files.ts'
 import type { Key, Kind } from './graph.ts'
 import type { Report, State } from './report.ts'
+import { nativeViews } from './native-views.ts'
+import type { Project } from './project.ts'
+import { matrix, matrixCsv } from './matrix.ts'
 
 export const colors: Record<State, string> = {
   planned: '#64748b', blocked: '#7c3aed', 'in-progress': '#2563eb',
@@ -80,11 +83,20 @@ export function dependencyDiagram(report: Report) {
 export async function sync(root: string, report: Report) {
   const folder = await prepareState(root)
   const file = join(folder, 'index.json')
+  const database = join(folder, 'index.sqlite')
+  const { writeIndex } = await import('./index-store.ts')
   await Promise.all([
     atomicWrite(file, JSON.stringify(report, null, 2) + '\n'),
+    writeIndex(database, report),
+    atomicWrite(join(folder, 'traceability-matrix.csv'), matrixCsv(matrix(report))),
     atomicWrite(join(folder, 'architecture.mmd'), architectureDiagram(report)),
     atomicWrite(join(folder, 'progress.mmd'), architectureDiagram(report, true)),
     atomicWrite(join(folder, 'tasks.mmd'), dependencyDiagram(report)),
   ])
   return file
+}
+
+export async function syncProject(project: Project, report: Report) {
+  const [index, native] = await Promise.all([sync(project.root, report), nativeViews(project, report)])
+  return { index, database: join(project.root, '.project-trace/index.sqlite'), native }
 }

@@ -46,6 +46,9 @@ export const traceSchema = z.strictObject({
     verifies: z.array(scenarioId).default([]),
     decisions: ids,
     files: z.array(path).default([]),
+    tickets: z.array(path).default([]),
+    weight: z.number().int().positive().max(1000).default(1),
+    optional: z.boolean().default(false),
   })).default([]),
   tests: z.array(z.strictObject({
     id: testId,

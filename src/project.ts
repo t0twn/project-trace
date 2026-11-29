@@ -20,6 +20,7 @@ export type Project = {
   tests: Map<Key, TestDefinition>
   changes: Map<string, Change>
   activeScenarioOwner: Map<Key, Key>
+  architecture?: Awaited<ReturnType<typeof readArchitecture>>
 }
 
 const isSpec = (file: string) => file === 'spec.md'
@@ -149,6 +150,7 @@ function linkChange(project: Project, change: Change) {
       graph.issue(`${from} has no checkbox in this change's tasks.md`, change.source)
       continue
     }
+    Object.assign(graph.nodes.get(from)!, { weight: task.weight, optional: task.optional })
     if (!task.requirements.length && !task.capabilities.length && !task.components.length && !task.relations.length &&
         !task.verifies.length && !task.decisions.length && !task.files.length) {
       graph.issue(`${from} needs at least one trace link beyond dependencies`, change.source)
@@ -161,6 +163,7 @@ function linkChange(project: Project, change: Change) {
     for (const id of task.verifies) checkedLink(from, 'expects', 'scenario', id)
     for (const id of task.decisions) checkedLink(from, 'guided_by', 'decision', id)
     for (const path of task.files) addFileLink(graph, from, path, 'touches')
+    for (const path of task.tickets) addFileLink(graph, from, path, 'planned_in')
   }
   for (const task of change.tasks) {
     if (!manifestTasks.has(task.id)) graph.issue(`Missing ${task.id} in trace.yaml`, task.source)
@@ -221,7 +224,7 @@ function linkCommits(project: Project) {
   }
 }
 
-export async function loadProject(root: string): Promise<Project> {
+export async function loadProject(root: string, options: { history?: boolean } = {}): Promise<Project> {
   const graph = new Graph()
   const config = await readConfig(root)
   const project: Project = { root, graph, tests: new Map(), changes: new Map(), activeScenarioOwner: new Map() }
@@ -230,8 +233,10 @@ export async function loadProject(root: string): Promise<Project> {
   }
   const openspec = join(root, 'openspec')
   const changeRoot = join(openspec, 'changes')
-  await readArchitecture(root, config, graph).catch(error =>
-    graph.issue((error as Error).message, { path: config.architecture }))
+  project.architecture = await readArchitecture(root, config, graph).catch(error => {
+    graph.issue((error as Error).message, { path: config.architecture })
+    return undefined
+  })
   await readNotes(root, join(root, config.glossary), await listFiles(join(root, config.decisions), isMarkdown), graph)
   const canonical = new Map<string, Requirement>()
   for (const file of await listFiles(join(openspec, 'specs'), isSpec)) {
@@ -290,7 +295,7 @@ export async function loadProject(root: string): Promise<Project> {
     registerChange(project, change)
   }
   for (const change of project.changes.values()) linkChange(project, change)
-  linkCommits(project)
+  if (options.history !== false) linkCommits(project)
   for (const file of graph.of('file')) {
     const declaredBy = graph.in(file.key).filter(from => !graph.nodes.get(from)?.archived && !from.startsWith('commit:'))
     if (!declaredBy.length) continue

@@ -35,11 +35,11 @@ export async function listFiles(path: string, accept: (file: string) => boolean)
   return result
 }
 
-export async function atomicWrite(path: string, text: string) {
+export async function atomicWrite(path: string, text: string, mode?: number) {
   await mkdir(dirname(path), { recursive: true })
   const temporary = join(dirname(path), `.${randomUUID()}.tmp`)
   try {
-    await writeFile(temporary, text, 'utf8')
+    await writeFile(temporary, text, { encoding: 'utf8', mode })
     await rename(temporary, path)
   } finally {
     await rm(temporary, { force: true })

@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { loadProject } from './project.ts'
 import { buildReport } from './report.ts'
+import { nativeViews } from './native-views.ts'
 
 export async function serve(root: string, port: number) {
   const page = await readFile(new URL('./public/dashboard.html', import.meta.url))
@@ -27,7 +28,20 @@ export async function serve(root: string, port: number) {
       if (address.pathname === '/api/report') {
         const project = await loadProject(root)
         const report = await buildReport(project, address.searchParams.get('milestone') || undefined)
-        return send(200, 'application/json; charset=utf-8', JSON.stringify(report))
+        let architecture = null
+        let architectureError: string | undefined
+        if (project.architecture && !project.graph.issues.some(issue => issue.severity === 'error')) {
+          try {
+            const native = await nativeViews(project, report)
+            const layouts = JSON.parse(await readFile(native.layouts, 'utf8')) as Array<{
+              milestone: string | null; progress: boolean; diagram: unknown
+            }>
+            architecture = layouts.find(view => view.milestone === report.milestone && view.progress)?.diagram
+          } catch (error) {
+            architectureError = (error as Error).message
+          }
+        }
+        return send(200, 'application/json; charset=utf-8', JSON.stringify({ ...report, architecture, architectureError }))
       }
       send(404, 'text/plain', 'Page not found')
     } catch (error) {

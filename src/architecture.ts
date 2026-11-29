@@ -51,7 +51,7 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       const source = location({ element: component.id, projectId: component.projectId })
       const stable = traceId(component.getMetadata('traceId'), component.id, source)
       componentIds.set(component.id, stable)
-      graph.add('component', stable, component.title, { source })
+      graph.add('component', stable, component.title, { source, architectureName: component.id })
     }
     for (const component of model.elements()) {
       if (component.parent) {
@@ -65,13 +65,17 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       const metadata = relation.getMetadata('traceId')
       const source = location({ relation: relation.id, projectId: config.likec4_project ?? c4.projects()[0] })
       const stable = traceId(metadata, relation.id, source)
-      const node = graph.add('relation', stable, relation.title || `${from} → ${to}`, { source })
+      const node = graph.add('relation', stable, relation.title || `${from} → ${to}`, {
+        source, architectureTraceId: typeof metadata === 'string' ? metadata : undefined,
+      })
       graph.link(node.key, 'source', key('component', from))
       graph.link(node.key, 'target', key('component', to))
       if (metadata === undefined) {
         graph.issue(`Add metadata traceId to ${from} → ${to} to reference it from trace.yaml`, source, 'warning')
       }
     }
+    const name = c4.projects().find(item => item === config.likec4_project) ?? c4.projects()[0]
+    return { folder, projectFolder: c4.languageServices.project(name).folder.fsPath, name, viewIds: [...model.views()].map(view => String(view.id)) }
   } finally {
     await c4.dispose()
   }

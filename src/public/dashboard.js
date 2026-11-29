@@ -7,7 +7,7 @@ let report
 let selection
 let tab = 'architecture'
 let requestNumber = 0
-let diagramResize
+let reportDigest
 
 function element(tag, value, className) {
   const node = document.createElement(tag)
@@ -43,76 +43,73 @@ const findNode = key => report.nodes.find(node => node.key === key)
 const outgoing = (key, type) => report.edges.find(edge => edge.from === key && edge.type === type)?.to
 
 function architecture() {
-  const components = report.nodes.filter(node => node.kind === 'component')
-  if (!components.length) return element('p', 'No components in this view.', 'note')
-  const relations = report.nodes.filter(node => node.kind === 'relation').map(relation => ({
-    relation, from: outgoing(relation.key, 'source'), to: outgoing(relation.key, 'target'),
-  }))
-  const remaining = new Map(components.map(node => [node.key, 0]))
-  const ranks = new Map(remaining)
-  for (const { from, to } of relations) {
-    if (from !== to) remaining.set(to, (remaining.get(to) ?? 0) + 1)
+  const layout = report.architecture
+  if (!layout?.nodes.length) {
+    return element('p', report.architectureError || 'No architecture to render in this view.', 'note')
   }
-  const queue = components.filter(node => remaining.get(node.key) === 0).map(node => node.key)
-  for (let index = 0; index < queue.length; index++) {
-    const source = queue[index]
-    for (const { from, to } of relations) {
-      if (source !== from || from === to) continue
-      ranks.set(to, Math.max(ranks.get(to) ?? 0, ranks.get(from) + 1))
-      remaining.set(to, remaining.get(to) - 1)
-      if (remaining.get(to) === 0) queue.push(to)
-    }
-  }
-
+  const scale = .57
+  const pad = 16
+  const width = Math.ceil(layout.bounds.width * scale) + pad * 2
+  const height = Math.ceil(layout.bounds.height * scale) + pad * 2
+  const x = value => (value - layout.bounds.x) * scale + pad
+  const y = value => (value - layout.bounds.y) * scale + pad
   const scroller = element('div', '', 'graph-scroll')
-  const graph = element('div', '', 'graph')
+  const graph = element('div', '', 'native-graph')
+  graph.style.width = width + 'px'
+  graph.style.height = height + 'px'
   const canvas = element('canvas')
   canvas.setAttribute('aria-hidden', 'true')
+  const density = window.devicePixelRatio || 1
+  canvas.width = Math.ceil(width * density)
+  canvas.height = Math.ceil(height * density)
+  canvas.style.width = width + 'px'
+  canvas.style.height = height + 'px'
   graph.append(canvas)
   scroller.append(graph)
-  const columns = new Map()
-  const buttons = new Map()
-  for (const node of components) {
-    const rank = ranks.get(node.key)
-    if (!columns.has(rank)) columns.set(rank, element('div', '', 'graph-column'))
+  const nodes = new Map(report.nodes.filter(node => node.architectureName).map(node => [node.architectureName, node]))
+  for (const position of [...layout.nodes].sort((left, right) => left.level - right.level)) {
+    const node = nodes.get(position.modelRef)
+    if (!node) continue
     const button = card(node)
-    buttons.set(node.key, button)
-    columns.get(rank).append(button)
+    button.classList.add(position.children.length ? 'native-group' : 'native-node')
+    button.style.left = x(position.x) + 'px'
+    button.style.top = y(position.y) + 'px'
+    button.style.width = position.width * scale + 'px'
+    button.style.height = position.height * scale + 'px'
+    graph.append(button)
   }
-  for (const rank of [...columns.keys()].sort((left, right) => left - right)) graph.append(columns.get(rank))
-  const draw = () => {
-    const context = canvas.getContext('2d')
-    const area = graph.getBoundingClientRect()
-    const scale = window.devicePixelRatio || 1
-    canvas.width = Math.ceil(area.width * scale)
-    canvas.height = Math.ceil(area.height * scale)
-    context.scale(scale, scale)
-    const colors = { verified: '#18723d', failed: '#b42318', blocked: '#6938a7', implemented: '#175895' }
-    for (const { relation, from, to } of relations) {
-      const a = buttons.get(from)?.getBoundingClientRect()
-      const b = buttons.get(to)?.getBoundingClientRect()
-      if (!a || !b) continue
-      const rightward = b.left > a.left
-      const sameColumn = a.left === b.left
-      const ax = (rightward || sameColumn ? a.right : a.left) - area.left
-      const bx = (rightward ? b.left : b.right) - area.left
-      const ay = a.top + a.height / 2 - area.top - (from === to ? 8 : 0)
-      const by = b.top + b.height / 2 - area.top + (from === to ? 8 : 0)
-      const direction = rightward ? 1 : -1
-      const bend = Math.max(16, Math.abs(bx - ax) * .45)
-      context.strokeStyle = colors[relation.state] || '#7790aa'
-      context.lineWidth = 2
-      context.beginPath()
-      context.moveTo(ax, ay)
-      context.bezierCurveTo(ax + (sameColumn ? bend : direction * bend), ay, bx - direction * bend, by, bx, by)
-      context.lineTo(bx - direction * 6, by - 4)
-      context.moveTo(bx, by)
-      context.lineTo(bx - direction * 6, by + 4)
-      context.stroke()
+  const context = canvas.getContext('2d')
+  context.scale(density, density)
+  const colors = { green: '#18723d', red: '#b42318', purple: '#6938a7', blue: '#175895', indigo: '#3646a0' }
+  for (const edge of layout.edges) {
+    if (edge.points.length < 2) continue
+    const [[startX, startY], ...points] = edge.points
+    context.strokeStyle = colors[edge.color] || '#7790aa'
+    context.lineWidth = 2
+    context.setLineDash(edge.line === 'dashed' ? [4, 4] : [])
+    context.beginPath()
+    context.moveTo(x(startX), y(startY))
+    for (let index = 0; index < points.length;) {
+      if (points.length - index >= 3) {
+        const [a, b, c] = points.slice(index, index + 3)
+        context.bezierCurveTo(x(a[0]), y(a[1]), x(b[0]), y(b[1]), x(c[0]), y(c[1]))
+        index += 3
+      } else {
+        const [px, py] = points[index++]
+        context.lineTo(x(px), y(py))
+      }
     }
+    if (edge.head !== 'none') {
+      const [bx, by] = points.at(-1)
+      const [ax, ay] = points.at(-2) || [startX, startY]
+      const angle = Math.atan2(by - ay, bx - ax)
+      for (const rotation of [-.55, .55]) {
+        context.moveTo(x(bx), y(by))
+        context.lineTo(x(bx) - 8 * Math.cos(angle + rotation), y(by) - 8 * Math.sin(angle + rotation))
+      }
+    }
+    context.stroke()
   }
-  diagramResize = new ResizeObserver(draw)
-  diagramResize.observe(graph)
   return scroller
 }
 
@@ -146,6 +143,16 @@ function renderDetail() {
     const run = node.evidence
     detail.append(element('p', [run.result, run.commit?.slice(0, 12) ?? 'uncommitted', run.finished_at, run.reason]
       .filter(Boolean).join(' · '), 'note'))
+    if (run.ci) {
+      const text = run.ci.provider + ' · ' + run.ci.run + (run.ci.attempt ? ' · attempt ' + run.ci.attempt : '')
+      const provenance = element(run.ci.url ? 'a' : 'p', text, 'note')
+      if (run.ci.url) {
+        provenance.href = run.ci.url
+        provenance.rel = 'noreferrer'
+        provenance.target = '_blank'
+      }
+      detail.append(provenance)
+    }
   }
   if (node.agents?.length) detail.append(element('p', node.agents.map(event => event.agent).join(', '), 'note'))
   const adjacent = report.edges.filter(edge => edge.from === node.key || edge.to === node.key)
@@ -159,7 +166,6 @@ function renderDetail() {
 
 function render() {
   if (!report) return
-  diagramResize?.disconnect()
   view.replaceChildren()
   if (tab === 'architecture') {
     view.append(element('h2', report.milestone ? report.milestone + ' architecture' : 'Target architecture'))
@@ -169,8 +175,19 @@ function render() {
   }
   if (tab === 'tasks') {
     view.append(element('h2', 'Tasks'))
-    list(view, report.nodes.filter(node => node.kind === 'task'), node =>
+    list(view, report.nodes.filter(node => node.kind === 'task' && !node.dependencyContext), node =>
       node.blockers?.length ? node.id + ' · waiting for ' + node.blockers.map(key => key.slice(5)).join(', ') : node.id)
+    const dependencies = report.edges.filter(edge => edge.type === 'depends_on')
+    if (dependencies.length) {
+      view.append(element('h3', 'Task dependencies'))
+      const rows = element('ul', '', 'list')
+      for (const dependency of dependencies) {
+        const row = element('li', '', 'dependency')
+        row.append(card(findNode(dependency.to)), element('span', '→'), card(findNode(dependency.from)))
+        rows.append(row)
+      }
+      view.append(rows)
+    }
   }
   if (tab === 'coverage') {
     view.append(element('h2', 'Requirement coverage'))
@@ -182,17 +199,36 @@ function render() {
     }
     if (!report.coverage.length) view.append(element('p', 'No tracked requirements in this view.', 'note'))
   }
+  if (tab === 'agents') {
+    view.append(element('h2', 'Agent activity'))
+    const sessions = report.sessions || []
+    if (!sessions.length) view.append(element('p', 'No recorded agent sessions in this view.', 'note'))
+    const entries = element('ul', '', 'list')
+    for (const activity of sessions) {
+      const row = element('li', '', 'agent-session')
+      const line = element('strong', [activity.client, activity.agentType, activity.state].filter(Boolean).join(' · '))
+      const command = activity.client === 'codex' ? 'codex resume ' : 'claude --resume '
+      row.append(line, element('p', command + activity.session, 'id'), element('time', activity.lastSeen, 'note'))
+      const task = findNode('task:' + activity.task)
+      if (task) row.append(card(task))
+      entries.append(row)
+    }
+    view.append(entries)
+  }
   renderDetail()
 }
 
-async function load() {
+async function load(quiet = false) {
   const request = ++requestNumber
-  summary.textContent = 'Loading project…'
+  if (!quiet) summary.textContent = 'Loading project…'
   try {
     const response = await fetch('/api/report?' + new URLSearchParams({ milestone: milestone.value }))
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
     if (request !== requestNumber) return
+    const digest = JSON.stringify(data)
+    if (quiet && digest === reportDigest) return
+    reportDigest = digest
     report = data
     if (!milestone.value) {
       milestone.replaceChildren(new Option('All milestones', ''))
@@ -200,14 +236,18 @@ async function load() {
         milestone.add(new Option(node.id, node.id))
       }
     }
-    const tasks = data.nodes.filter(node => node.kind === 'task')
+    const tasks = data.nodes.filter(node => node.kind === 'task' && !node.dependencyContext)
     const closed = tasks.filter(node => node.state === 'implemented' || node.state === 'verified').length
     summary.textContent = closed + '/' + tasks.length + ' tasks implemented · ' +
+      data.progress.verifiedWeight + '/' + data.progress.totalWeight + ' required weight verified · ' +
       (data.snapshot.commit?.slice(0, 12) ?? 'Uncommitted') +
       (data.issues.length ? ' · ' + data.issues.length + ' trace diagnostics' : '')
     render()
   } catch (error) {
-    if (request === requestNumber) summary.textContent = error.message
+    if (request === requestNumber) {
+      summary.textContent = error.message
+      reportDigest = undefined
+    }
   }
 }
 
@@ -218,6 +258,7 @@ document.querySelectorAll('nav button').forEach(button => {
     render()
   })
 })
-$('#refresh').addEventListener('click', load)
-milestone.addEventListener('change', load)
+$('#refresh').addEventListener('click', () => load())
+milestone.addEventListener('change', () => load())
 load()
+setInterval(() => { if (!document.hidden) load(true) }, 5000)

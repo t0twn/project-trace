@@ -1,0 +1,50 @@
+name: Project Trace verification
+description: Verify a Git checkout and upload trace evidence even when a linked test fails.
+inputs:
+  milestone:
+    description: Milestone to verify. Leave empty to run all linked tests.
+    required: false
+    default: ''
+  project-directory:
+    description: Path to the traced repository under the GitHub workspace.
+    required: false
+    default: '.'
+  gate:
+    description: Require all the milestone scenarios and interactions to be verified.
+    default: 'true'
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Build Project Trace
+      shell: bash
+      run: |
+        tool_root="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
+        npm ci --prefix "$tool_root"
+        npm run build --prefix "$tool_root"
+    - name: Verify project
+      id: verify
+      shell: bash
+      env:
+        TRACE_PROJECT: ${{ inputs.project-directory }}
+        TRACE_MILESTONE: ${{ inputs.milestone }}
+        TRACE_GATE: ${{ inputs.gate }}
+      run: |
+        tool_root="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
+        tool="$tool_root/dist/cli.js"
+        output="$RUNNER_TEMP/project-trace-${GITHUB_JOB}-${GITHUB_RUN_ATTEMPT}/evidence.json"
+        echo "output=$output" >> "$GITHUB_OUTPUT"
+        args=()
+        if [[ -n "$TRACE_MILESTONE" ]]; then args+=(--milestone "$TRACE_MILESTONE"); fi
+        "$tool" -C "$TRACE_PROJECT" validate
+        "$tool" -C "$TRACE_PROJECT" ci run "${args[@]}" --out "$output"
+        if [[ "$TRACE_GATE" == true && -n "$TRACE_MILESTONE" ]]; then
+          "$tool" -C "$TRACE_PROJECT" ci gate --milestone "$TRACE_MILESTONE" --require-ci
+        fi
+    - name: Upload trace evidence
+      if: ${{ !cancelled() && steps.verify.outputs.output != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: project-trace-evidence
+        path: ${{ steps.verify.outputs.output }}
+        if-no-files-found: ignore

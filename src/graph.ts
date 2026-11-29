@@ -15,6 +15,10 @@ export type Node = {
   archived?: boolean
   completed?: boolean
   description?: string
+  architectureName?: string
+  architectureTraceId?: string
+  weight?: number
+  optional?: boolean
 }
 export type Edge = { from: Key; type: string; to: Key }
 export type Issue = { severity: 'error' | 'warning'; source?: Source; message: string }

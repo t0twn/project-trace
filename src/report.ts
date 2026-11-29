@@ -1,5 +1,7 @@
 import { activeAgents, snapshot, verificationEvidence } from './evidence.ts'
 import type { AgentEvent, Evidence, Snapshot } from './evidence.ts'
+import { agentSessions } from './agents.ts'
+import type { AgentSession } from './agents.ts'
 import { key } from './graph.ts'
 import type { Key, Node } from './graph.ts'
 import type { Project } from './project.ts'
@@ -28,7 +30,7 @@ export function milestoneScope(project: Project, milestone?: string) {
   if (!graph.nodes.has(target)) throw new Error(`Unknown milestone ${milestone}`)
   const scope = new Set<Key>([target])
   const includes = new Set(['implements', 'expects', 'verifies', 'source', 'target', 'part_of', 'scenario_of',
-    'changes', 'uses_term', 'guided_by', 'touches', 'defined_in'])
+    'changes', 'uses_term', 'guided_by', 'touches', 'defined_in', 'planned_in'])
   for (const change of graph.in(target, 'targets')) {
     scope.add(change)
     for (const child of graph.in(change, 'part_of')) scope.add(child)
@@ -57,14 +59,29 @@ export function milestoneScope(project: Project, milestone?: string) {
   return new Set([...scope].filter(node => graph.nodes.has(node)))
 }
 
-export async function buildReport(project: Project, milestone?: string) {
+export async function buildReport(project: Project, milestone?: string, ciOnly = false) {
+  return (await reportContext(project, ciOnly))(milestone)
+}
+
+export async function reportContext(project: Project, ciOnly = false) {
   const base = await snapshot(project.root)
-  const [evidence, agents] = await Promise.all([verificationEvidence(project, base), activeAgents(project)])
-  return computeReport(project, base, evidence, agents, milestone)
+  const [evidence, agents, sessions] = await Promise.all([
+    verificationEvidence(project, base, ciOnly), activeAgents(project), agentSessions(project.root),
+  ])
+  for (const session of sessions) {
+    if (session.state !== 'working' || !session.task) continue
+    const target = key('task', session.task)
+    const task = project.graph.nodes.get(target)
+    if (!task || task.completed || task.archived) continue
+    const current = agents.get(target) ?? []
+    if (current.some(event => event.agent === session.client)) continue
+    agents.set(target, [...current, { action: 'start', agent: session.client, task: session.task, at: session.lastSeen }])
+  }
+  return (milestone?: string) => computeReport(project, base, evidence, agents, milestone, sessions)
 }
 
 export function computeReport(project: Project, base: Snapshot, evidence: Map<Key, Evidence>,
-  agents: Map<Key, AgentEvent[]>, milestone?: string) {
+  agents: Map<Key, AgentEvent[]>, milestone?: string, sessions: AgentSession[] = []) {
   const { graph, activeScenarioOwner } = project
   const scope = milestoneScope(project, milestone)
   const statuses = new Map<Key, Detail>()
@@ -93,7 +110,12 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
       !['implemented', 'verified'].includes(taskDetails(dependency, stack).state))
     stack.delete(task)
     const targets = [...graph.out(task, 'expects'), ...graph.out(task, 'implements').filter(to => to.startsWith('relation:'))]
-    const groups = targets.map(target => testsFor(target, false))
+    const owners = new Set(graph.out(task, 'part_of'))
+    const groups = targets.map(target => {
+      const localTests = [...graph.in(target, 'verifies'), ...graph.in(target, 'verified_historically')]
+        .filter(test => graph.out(test, 'part_of').some(change => owners.has(change)))
+      return localTests.length ? localTests : testsFor(target, false)
+    })
     const tests = [...new Set(groups.flat())]
     const running = agents.get(task) ?? []
     const state: State = blockers.length ? 'blocked'
@@ -138,7 +160,7 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
       continue
     }
     if (!scope.has(node.key)) continue
-    const tasks = relatedTasks(node.key)
+    const tasks = relatedTasks(node.key).filter(task => !graph.nodes.get(task)?.optional)
     let groups = [testsFor(node.key)]
     if (node.kind === 'requirement') groups = scenariosOf(node.key)
     if (node.kind === 'capability') {
@@ -159,8 +181,19 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
       statuses.set(node.key, aggregate(tasks, groups))
     }
   }
-  const nodes = [...graph.nodes.values()].filter(node => scope.has(node.key)).map(node =>
-    ({ ...node, ...statuses.get(node.key) }))
+  const dependencies = new Set<Key>()
+  for (const task of scope) {
+    for (const dependency of graph.out(task, 'depends_on')) {
+      if (!scope.has(dependency)) dependencies.add(dependency)
+    }
+  }
+  for (const task of dependencies) {
+    for (const dependency of graph.out(task, 'depends_on')) {
+      if (!scope.has(dependency)) dependencies.add(dependency)
+    }
+  }
+  const nodes = [...graph.nodes.values()].filter(node => scope.has(node.key) || dependencies.has(node.key)).map(node =>
+    ({ ...node, ...statuses.get(node.key), dependencyContext: dependencies.has(node.key) || undefined }))
   const coverage: Coverage[] = nodes.filter(node => node.kind === 'requirement' && !node.archived).map(requirement => ({
     requirement,
     state: requirement.state ?? 'planned',
@@ -171,14 +204,27 @@ export function computeReport(project: Project, base: Snapshot, evidence: Map<Ke
       state: statuses.get(scenario)?.state ?? 'planned',
     })),
   }))
+  const milestoneTasks = nodes.filter(node => node.kind === 'task' && !node.dependencyContext)
+  const required = milestoneTasks.filter(node => !node.optional)
+  const weight = (subset: typeof required) => subset.reduce((sum, task) => sum + (task.weight ?? 1), 0)
   return {
     version: 1,
     milestone: milestone ?? null,
     snapshot: base,
     nodes,
-    edges: graph.edges.filter(edge => scope.has(edge.from) && scope.has(edge.to)),
+    edges: graph.edges.filter(edge => edge.type === 'depends_on'
+      ? (scope.has(edge.from) || dependencies.has(edge.from)) && (scope.has(edge.to) || dependencies.has(edge.to))
+      : scope.has(edge.from) && scope.has(edge.to)),
     issues: graph.issues,
     coverage,
+    progress: {
+      requiredTasks: required.length,
+      optionalTasks: milestoneTasks.filter(node => node.optional).length,
+      totalWeight: weight(required),
+      implementedWeight: weight(required.filter(task => task.state === 'implemented' || task.state === 'verified')),
+      verifiedWeight: weight(required.filter(task => task.state === 'verified')),
+    },
+    sessions: sessions.filter(session => !milestone || session.task && scope.has(key('task', session.task))),
   }
 }
 

@@ -11,7 +11,15 @@ import type { Project } from './project.ts'
 import { taskId, testId } from './schema.ts'
 import type { TestDefinition } from './schema.ts'
 
-const evidenceSchema = z.object({
+export const provenanceSchema = z.strictObject({
+  provider: z.string().min(1).max(100),
+  run: z.string().min(1).max(240),
+  attempt: z.string().min(1).max(40).optional(),
+  url: z.url({ protocol: /^https$/ }).optional(),
+})
+export type Provenance = z.infer<typeof provenanceSchema>
+
+export const evidenceSchema = z.strictObject({
   test: testId,
   started_at: z.iso.datetime(),
   finished_at: z.iso.datetime(),
@@ -20,6 +28,7 @@ const evidenceSchema = z.object({
   commit: z.string().regex(/^[a-f0-9]{40,64}$/).nullable(),
   result: z.enum(['passed', 'failed', 'invalid']),
   reason: z.string().optional(),
+  ci: provenanceSchema.optional(),
 })
 const agentSchema = z.object({
   task: taskId,
@@ -41,14 +50,15 @@ export async function snapshot(root: string): Promise<Snapshot> {
 const state = (root: string, ...parts: string[]) => join(root, '.project-trace', ...parts)
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 
-function matches(run: Snapshot, reference: Snapshot) {
+export function matches(run: Snapshot, reference: Snapshot) {
   return run.fingerprint === reference.fingerprint && run.commit === reference.commit
 }
 
-export async function verificationEvidence(project: Project, current: Snapshot) {
+export async function verificationEvidence(project: Project, current: Snapshot, ciOnly = false) {
   const latest = new Map<Key, Evidence>()
   for (const file of await listFiles(state(project.root, 'evidence'), name => name.endsWith('.json'))) {
     const evidence = evidenceSchema.parse(JSON.parse(await readFile(file, 'utf8')))
+    if (ciOnly && !evidence.ci) continue
     const test = key('test', evidence.test)
     if (!project.tests.has(test)) continue
     const previous = latest.get(test)
@@ -87,7 +97,7 @@ function runTest(root: string, test: TestDefinition) {
   })
 }
 
-export async function verify(project: Project, definitions: TestDefinition[], expected: Snapshot) {
+export async function verify(project: Project, definitions: TestDefinition[], expected: Snapshot, ci?: Provenance) {
   const results: Evidence[] = []
   await prepareState(project.root)
   for (const test of definitions) {
@@ -109,13 +119,18 @@ export async function verify(project: Project, definitions: TestDefinition[], ex
       ...before,
       result: changed ? 'invalid' : result.passed ? 'passed' : 'failed',
       reason: changed ? 'The Git revision or working tree changed during verification' : result.reason,
+      ci,
     }
-    await atomicWrite(state(project.root, 'evidence', test.id, `${started.toISOString().replaceAll(':', '-')}-${randomUUID()}.json`),
-      json(evidence))
+    await saveEvidence(project.root, evidence)
     results.push(evidence)
     if (changed) break
   }
   return results
+}
+
+export async function saveEvidence(root: string, evidence: Evidence, stableId = randomUUID().toString()) {
+  const name = `${evidence.started_at.replaceAll(':', '-')}-${stableId}.json`
+  await atomicWrite(state(root, 'evidence', evidence.test, name), json(evidence))
 }
 
 export async function agentEvent(root: string, task: string, agent: string, action: AgentEvent['action']) {
