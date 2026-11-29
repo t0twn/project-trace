@@ -1,0 +1,47 @@
+change: add-tasklist
+milestone: MVP
+capabilities:
+  - id: CAP-LIST
+    name: Manage persistent tasks
+    requirements: [REQ-ADD]
+    components: [cli, storage]
+    relations: [cli_to_storage]
+    domains: [DOM-TASK]
+    decisions: [ADR-001]
+  - id: CAP-READY
+    name: Find ready tasks
+    requirements: [REQ-READY]
+    components: [cli, planner]
+    relations: [cli_to_planner]
+    domains: [DOM-READY]
+tasks:
+  - id: TASK-ADD
+    capabilities: [CAP-LIST]
+    requirements: [REQ-ADD]
+    components: [cli, storage]
+    relations: [cli_to_storage]
+    verifies: [SCN-ADD]
+    files: [src/tasklist.mjs, src/storage.mjs]
+  - id: TASK-READY
+    capabilities: [CAP-READY]
+    requirements: [REQ-READY]
+    components: [cli, planner]
+    relations: [cli_to_planner]
+    depends_on: [TASK-ADD]
+    verifies: [SCN-READY]
+    files: [src/tasklist.mjs, src/planner.mjs]
+tests:
+  - id: TEST-ADD
+    name: Reload the saved list from another CLI process
+    kind: e2e
+    command: [node, --test, test/storage.test.mjs]
+    verifies: [SCN-ADD]
+    relations: [cli_to_storage]
+    files: [test/storage.test.mjs]
+  - id: TEST-READY
+    name: Wait for every prerequisite
+    kind: integration
+    command: [node, --test, test/planner.test.mjs]
+    verifies: [SCN-READY]
+    relations: [cli_to_planner]
+    files: [test/planner.test.mjs]

@@ -1,0 +1,33 @@
+specification {
+  element component
+}
+
+model {
+  cli = component 'Tasklist CLI'
+  storage = component 'JSON Store'
+  planner = component 'Dependency Planner'
+  exporter = component 'CSV Exporter'
+
+  cli -> storage 'Reads and saves tasks' {
+    metadata {
+      traceId 'cli_to_storage'
+    }
+  }
+  cli -> planner 'Selects ready tasks' {
+    metadata {
+      traceId 'cli_to_planner'
+    }
+  }
+  cli -> exporter 'Exports tasks' {
+    metadata {
+      traceId 'cli_to_exporter'
+    }
+  }
+}
+
+views {
+  view index {
+    title 'Target architecture'
+    include *
+  }
+}

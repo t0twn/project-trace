@@ -58,3 +58,7 @@ The dashboard listens on localhost and lets you select a milestone, component, i
 A checked task with a reachable commit is implemented once its dependencies are implemented. A verified task also needs passing evidence for each explicitly expected scenario or implemented interaction. A relationship needs its own integration or end-to-end evidence. Relevant failures and dependency blockers are shown separately. Evidence includes Git HEAD and a fingerprint of tracked and unignored working files. A change to either makes prior evidence stale. Tests that change the fingerprint during execution produce invalid evidence. Run verification in the checkout and environment you want to attest, with tool dependencies installed. Test commands are executable project configuration and run only when `verify` is invoked.
 
 A CI job can run `validate`, `verify` and `coverage --check` using a checkout with Git history, then retain the evidence directory as a job artifact. The dashboard and index can be rebuilt independently of CI.
+
+## Example
+
+[Tasklist](examples/tasklist/README.md) contains the finished specs, LikeC4 model, linked task slices and runnable tests. The `tasklist-demo` branch preserves its standalone Git history, including the task trailers and archive commit.

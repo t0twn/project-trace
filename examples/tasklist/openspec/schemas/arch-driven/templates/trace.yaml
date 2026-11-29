@@ -1,0 +1,24 @@
+# Replace the example IDs and command with this change's real identifiers.
+change: change-slug
+milestone: MVP
+capabilities:
+  - id: CAP-EXAMPLE
+    name: Example capability
+    requirements: [REQ-EXAMPLE]
+    components: [frontend, storage]
+    relations: [frontend_to_storage]
+tasks:
+  - id: TASK-EXAMPLE
+    capabilities: [CAP-EXAMPLE]
+    requirements: [REQ-EXAMPLE]
+    components: [frontend, storage]
+    relations: [frontend_to_storage]
+    verifies: [SCN-EXAMPLE]
+tests:
+  - id: TEST-EXAMPLE
+    name: Save and reload through the public interface
+    kind: integration
+    command: [node, --test, test/storage.test.mjs]
+    verifies: [SCN-EXAMPLE]
+    relations: [frontend_to_storage]
+    files: [test/storage.test.mjs]
