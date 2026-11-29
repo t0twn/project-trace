@@ -1,0 +1,40 @@
+name: arch-driven
+version: 1
+description: Connect OpenSpec changes to architecture and verification.
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: Motivation, scope and impacted capabilities
+    template: proposal.md
+    requires: []
+  - id: specs
+    generates: 'specs/**/*.md'
+    description: Observable behavior and stable requirement and scenario IDs
+    template: spec.md
+    instruction: Keep existing stable IDs through modifications and renames.
+    requires: [proposal]
+  - id: design
+    generates: design.md
+    description: Implementation approach and decisions
+    template: design.md
+    requires: [proposal]
+  - id: architecture
+    generates: architecture.md
+    description: Changes to LikeC4 elements and interactions
+    template: architecture.md
+    instruction: Update the LikeC4 model and use stable traceId metadata for interactions.
+    requires: [specs, design]
+  - id: tasks
+    generates: tasks.md
+    description: Verifiable implementation slices with globally unique task IDs
+    template: tasks.md
+    requires: [specs, design, architecture]
+  - id: traceability
+    generates: trace.yaml
+    description: Link milestones, behavior, architecture, tasks and executable tests
+    template: trace.yaml
+    instruction: Resolve all IDs and run project-trace validate before implementation.
+    requires: [specs, architecture, tasks]
+apply:
+  requires: [tasks, traceability]
+  tracks: tasks.md

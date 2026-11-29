@@ -1,0 +1,7 @@
+schema: arch-driven
+
+operations:
+  apply:
+    guidance:
+      - Run project-trace validate before implementation.
+      - Run project-trace verify after committing each linked task.

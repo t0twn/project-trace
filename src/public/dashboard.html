@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project Trace</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script type="module" src="/dashboard.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Project Trace</h1>
+    <div class="controls">
+      <label for="milestone">Milestone</label>
+      <select id="milestone"><option value="">All milestones</option></select>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+  </header>
+  <main>
+    <nav aria-label="Project views">
+      <button data-view="architecture" aria-pressed="true">Architecture</button>
+      <button data-view="tasks" aria-pressed="false">Tasks</button>
+      <button data-view="coverage" aria-pressed="false">Coverage</button>
+    </nav>
+    <p id="summary" role="status"></p>
+    <div class="content">
+      <section id="view" aria-label="Current view"></section>
+      <aside id="detail" aria-label="Trace details"><h2>Trace details</h2><p>Select an item to view its links and evidence.</p></aside>
+    </div>
+  </main>
+</body>
+</html>

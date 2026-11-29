@@ -1,0 +1,36 @@
+{
+  "name": "project-trace",
+  "version": "0.1.0",
+  "description": "Trace requirements, architecture, changes, code and verification in Git projects",
+  "type": "module",
+  "bin": {
+    "project-trace": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "scaffold",
+    "skills"
+  ],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "check": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "prepack": "node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/copy-assets.mjs"
+  },
+  "dependencies": {
+    "likec4": "1.61.1",
+    "mdast-util-from-markdown": "^2.0.2",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "yaml": "^2.9.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@fission-ai/openspec": "2.2.0",
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}

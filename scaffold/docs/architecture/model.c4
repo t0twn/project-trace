@@ -1,0 +1,13 @@
+specification {
+  element component
+}
+
+model {
+}
+
+views {
+  view index {
+    title 'Target architecture'
+    include *
+  }
+}

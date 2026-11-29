@@ -1,0 +1,130 @@
+import { readFile } from 'node:fs/promises'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfm } from 'micromark-extension-gfm'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import type { RootContent } from 'mdast'
+import type { Graph, Source } from './graph.ts'
+import { portablePath, requirementId, scenarioId, taskId } from './schema.ts'
+
+export function plain(node: { value?: string; children?: readonly unknown[] }): string {
+  if (node.value !== undefined) return node.value
+  return (node.children ?? []).map(child => plain(child as Parameters<typeof plain>[0])).join('')
+}
+
+export async function markdown(file: string) {
+  return fromMarkdown(await readFile(file, 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
+}
+
+function source(path: string, node: RootContent): Source {
+  return { path, line: node.position?.start.line }
+}
+function marker(node?: RootContent) {
+  return node?.type === 'html' ? /^<!--\s*id:\s*([^\s]+)\s*-->$/.exec(node.value)?.[1] : undefined
+}
+
+type SpecNode = { id: string; title: string; source: Source; description: string; parent?: string }
+export type Requirement = SpecNode & { operation: string; scenarios: SpecNode[] }
+
+export async function readSpec(root: string, file: string, graph: Graph, archived = false) {
+  const path = portablePath(root, file)
+  const { children } = await markdown(file)
+  const original = await readFile(file, 'utf8')
+  const requirements: Requirement[] = []
+  let operation = 'CURRENT'
+  let requirement: Requirement | undefined
+  let block: SpecNode | undefined
+  for (const [index, node] of children.entries()) {
+    if (node.type === 'heading' && node.depth <= 2) {
+      operation = /^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements\s*$/i.exec(plain(node))?.[1]?.toUpperCase() ?? 'CURRENT'
+      requirement = block = undefined
+    }
+    const heading = node.type === 'heading' ? plain(node) : ''
+    const kind = node.type === 'heading' && node.depth === 3 && /^Requirement:\s*/i.test(heading)
+      ? 'requirement'
+      : node.type === 'heading' && node.depth === 4 && /^Scenario:\s*/i.test(heading) ? 'scenario' : undefined
+    if (kind) {
+      block = undefined
+      if (kind === 'requirement') requirement = undefined
+      const id = marker(children[index + 1])
+      const location = source(path, node)
+      const schema = kind === 'requirement' ? requirementId : scenarioId
+      if (!id || !schema.safeParse(id).success) {
+        graph.issue(`Expected a stable ${kind} ID comment immediately after the heading`, location,
+          archived ? 'warning' : id ? 'error' : 'warning')
+        continue
+      }
+      const record = { id, title: heading.slice(heading.indexOf(':') + 1).trim(), source: location, description: '' }
+      if (kind === 'requirement') {
+        requirement = { ...record, operation, scenarios: [] }
+        requirements.push(requirement)
+        block = requirement
+      } else if (requirement) {
+        block = { ...record, parent: requirement.id }
+        requirement.scenarios.push(block)
+      } else {
+        graph.issue(`Scenario ${id} is outside a tracked requirement`, location, archived ? 'warning' : 'error')
+      }
+    } else if (block && !marker(node) && node.position) {
+      block.description += original.slice(node.position.start.offset, node.position.end.offset) + '\n'
+    }
+  }
+  return requirements
+}
+
+export async function readTasks(root: string, file: string, graph: Graph) {
+  const path = portablePath(root, file)
+  const { children } = await markdown(file)
+  const tasks: Array<{ id: string; title: string; completed: boolean; source: Source }> = []
+  const originalLines = (await readFile(file, 'utf8')).split(/\r?\n/)
+  for (const list of children) {
+    if (list.type !== 'list') continue
+    for (const item of list.children) {
+      const first = item.children[0]
+      if (first?.type !== 'paragraph') continue
+      const line = originalLines[(item.position?.start.line ?? 1) - 1]
+      const box = /^\s*[-*+]\s+\[([^\]]*)\]/.exec(line)
+      if (!box) continue
+      // OpenSpec accepts custom checkbox markers that GFM leaves in the paragraph.
+      const normalized = plain(first).replace(/^\[[^\]]*\]\s*/, '').trim()
+      const record = /^(?:\d+(?:\.\d+)*\.?\s+)?(?:\x60)?(TASK-[\w-]+)(?:\x60)?[\s:–—-]+(.+)$/.exec(normalized)
+      const location = source(path, item)
+      if (!record || !taskId.safeParse(record[1]).success) {
+        graph.issue('Expected a task ID after the checkbox and optional OpenSpec number', location)
+        continue
+      }
+      tasks.push({ id: record[1], title: record[2], completed: /^x$/i.test(box[1].trim()), source: location })
+    }
+  }
+  return tasks
+}
+
+export async function readNotes(root: string, glossary: string, decisions: string[], graph: Graph) {
+  const { exists } = await import('./files.ts')
+  if (await exists(glossary)) {
+    const { children } = await markdown(glossary)
+    const path = portablePath(root, glossary)
+    for (const [index, node] of children.entries()) {
+      const id = marker(children[index + 1])
+      if (node.type === 'heading' && id?.startsWith('DOM-')) {
+        graph.add('domain', id, plain(node), { source: source(path, node) })
+      }
+      if (node.type !== 'table') continue
+      for (const row of node.children) {
+        const [first, second] = row.children
+        const id = first && plain(first).trim()
+        if (id && /^DOM-[\w-]+$/.test(id) && second) {
+          graph.add('domain', id, plain(second).trim(), { source: source(path, node) })
+        }
+      }
+    }
+  }
+  for (const file of decisions) {
+    const { children } = await markdown(file)
+    const heading = children.find(node => node.type === 'heading')
+    const title = heading ? plain(heading) : ''
+    const path = portablePath(root, file)
+    const id = marker(children[children.indexOf(heading!) + 1]) ??
+      /(?:^|\/)(?:ADR-)?(\d+)(?=-|\.md$)/i.exec(path)?.[1]
+    if (id) graph.add('decision', id.startsWith('ADR-') ? id : 'ADR-' + id, title || path, { source: { path } })
+  }
+}

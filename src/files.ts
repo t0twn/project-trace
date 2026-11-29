@@ -1,0 +1,47 @@
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+export function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+export async function exists(path: string) {
+  try {
+    await lstat(path)
+    return true
+  } catch (error) {
+    if (isMissing(error)) return false
+    throw error
+  }
+}
+
+export async function entries(path: string) {
+  try {
+    return (await readdir(path, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))
+  } catch (error) {
+    if (isMissing(error)) return []
+    throw error
+  }
+}
+
+export async function listFiles(path: string, accept: (file: string) => boolean): Promise<string[]> {
+  const result: string[] = []
+  for (const entry of await entries(path)) {
+    const child = join(path, entry.name)
+    if (entry.isDirectory()) result.push(...await listFiles(child, accept))
+    if (entry.isFile() && accept(entry.name)) result.push(child)
+  }
+  return result
+}
+
+export async function atomicWrite(path: string, text: string) {
+  await mkdir(dirname(path), { recursive: true })
+  const temporary = join(dirname(path), `.${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary, text, 'utf8')
+    await rename(temporary, path)
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
