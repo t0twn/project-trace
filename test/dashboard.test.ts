@@ -8,19 +8,27 @@ test('slow dashboard requests survive polling and an explicit selection supersed
   let poll!: () => void
   let change!: () => Promise<void>
   const summary = { textContent: '' }
-  const milestone = { value: '', addEventListener: (_: string, fn: typeof change) => { change = fn } }
-  const element = { addEventListener() {}, append() {}, replaceChildren() {} }
+  const milestone = { value: '', replaceChildren() {}, addEventListener: (_: string, fn: typeof change) => { change = fn } }
+  const element = {
+    addEventListener() {}, append() {}, prepend() {}, replaceChildren() {}, setAttribute() {},
+    classList: { add() {} },
+  }
+  const notice = { textContent: '', hidden: true }
+  const controls: Record<string, object> = { '#summary': summary, '#milestone': milestone, '#notice': notice }
   const document = {
-    querySelector: (selector: string) => selector === '#summary' ? summary : selector === '#milestone' ? milestone : element,
+    querySelector: (selector: string) => controls[selector] ?? element,
     querySelectorAll: () => [], createElement: () => ({ ...element }), hidden: false,
+    createElementNS: () => ({ ...element }),
   }
   const source = await readFile(new URL('../src/public/dashboard.js', import.meta.url), 'utf8')
   runInNewContext(source, {
-    document, URLSearchParams, setInterval: (fn: typeof poll) => { poll = fn },
+    document, URLSearchParams, Option: class {}, renderTraceInspector() {},
+    setInterval: (fn: typeof poll) => { poll = fn },
     fetch: () => new Promise(resolve => requests.push(resolve)),
   })
   const respond = (index: number, commit: string) => requests[index]({ ok: true, json: async () => ({
     snapshot: { commit }, progress: { verifiedWeight: 0, totalWeight: 0 }, nodes: [], issues: [], edges: [],
+    milestone: 'MVP', milestones: [{ id: 'MVP', title: 'MVP' }], coverage: [], sessions: [],
   }) })
   poll()
   poll()
@@ -40,4 +48,5 @@ test('slow dashboard requests survive polling and an explicit selection supersed
   respond(2, 'fresh-result')
   await new Promise(resolve => setImmediate(resolve))
   assert.match(summary.textContent, /fresh-result/)
+  assert.equal(notice.hidden, true)
 })

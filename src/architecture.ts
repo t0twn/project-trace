@@ -5,9 +5,17 @@ import { LikeC4 } from 'likec4'
 import { rootSourceWorkspace } from './architecture-workspace.ts'
 import { exists } from './files.ts'
 import { key } from './graph.ts'
-import type { Graph, Source } from './graph.ts'
+import type { Graph, Key, Source } from './graph.ts'
 import { id, portablePath } from './schema.ts'
 import type { Config } from './schema.ts'
+
+// LikeC4 relation IDs incorporate the workspace URI. The declaration location
+// identifies the same relation in the source checkout and its generated copy.
+export function declarationKey(folder: string, location: ReturnType<LikeC4['languageServices']['locate']>) {
+  if (!location?.uri.startsWith('file:')) return undefined
+  const { line, character } = location.range.start
+  return JSON.stringify([relative(folder, fileURLToPath(location.uri)), line, character])
+}
 
 export async function readArchitecture(root: string, config: Config, graph: Graph) {
   const folder = resolve(root, config.architecture)
@@ -38,9 +46,9 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
     }
     const model = await c4.computedModel(config.likec4_project)
     const componentIds = new Map<string, string>()
+    const untaggedRelations = new Map<string, Key>()
     const fallback: Source = { path: config.architecture }
-    const location = (target: Parameters<typeof c4.languageServices.locate>[0]): Source => {
-      const located = c4.languageServices.locate(target)
+    const location = (located: ReturnType<typeof c4.languageServices.locate>): Source => {
       return located && located.uri.startsWith('file:')
         ? { path: portablePath(root, original(fileURLToPath(located.uri))), line: located.range.start.line + 1 }
         : fallback
@@ -52,7 +60,7 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       return generated
     }
     for (const component of model.elements()) {
-      const source = location({ element: component.id, projectId: component.projectId })
+      const source = location(c4.languageServices.locate({ element: component.id, projectId: component.projectId }))
       const stable = traceId(component.getMetadata('traceId'), component.id, source)
       componentIds.set(component.id, stable)
       graph.add('component', stable, component.title, { source, architectureName: component.id })
@@ -67,7 +75,8 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       const from = componentIds.get(relation.source.id)!
       const to = componentIds.get(relation.target.id)!
       const metadata = relation.getMetadata('traceId')
-      const source = location({ relation: relation.id, projectId: config.likec4_project ?? c4.projects()[0] })
+      const located = c4.languageServices.locate({ relation: relation.id, projectId: config.likec4_project ?? c4.projects()[0] })
+      const source = location(located)
       const stable = traceId(metadata, relation.id, source)
       const node = graph.add('relation', stable, relation.title || `${from} → ${to}`, {
         source, architectureTraceId: typeof metadata === 'string' ? metadata : undefined,
@@ -75,6 +84,8 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       graph.link(node.key, 'source', key('component', from))
       graph.link(node.key, 'target', key('component', to))
       if (metadata === undefined) {
+        const declaration = declarationKey(workspace, located)
+        if (declaration) untaggedRelations.set(declaration, node.key)
         graph.issue(`Add metadata traceId to ${from} → ${to} to reference it from trace.yaml`, source, 'warning')
       }
     }
@@ -89,7 +100,7 @@ export async function readArchitecture(root: string, config: Config, graph: Grap
       }
     }
     const modelDigest = createHash('sha256').update(JSON.stringify(model.$data).replaceAll(workspace, folder)).digest('hex')
-    return { folder, projectFolder, name, modelFiles, modelDigest, viewIds: [...model.views()].map(view => String(view.id)) }
+    return { folder, projectFolder, name, modelFiles, modelDigest, untaggedRelations, viewIds: [...model.views()].map(view => String(view.id)) }
   } finally {
     await c4.dispose()
   }

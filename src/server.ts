@@ -1,13 +1,53 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
+import { basename } from 'node:path'
+import type { DiagramEdge, LayoutedView } from 'likec4/core/types'
 import { loadProject } from './project.ts'
-import { buildReport } from './report.ts'
+import { milestoneScope, reportContext } from './report.ts'
 import { nativeViews } from './native-views.ts'
 
+type DashboardDiagram = Omit<LayoutedView, 'edges'> & { edges: Array<DiagramEdge & { traceRelations: string[] }> }
+
+export async function dashboardReport(root: string, milestone?: string) {
+  const project = await loadProject(root)
+  const readScope = await reportContext(project)
+  const report = readScope(milestone)
+  const milestones = project.graph.of('milestone').map(({ id, title }) => ({ id, title }))
+  const scopes = milestones.map(({ id }) => ({ id, keys: milestoneScope(project, id) }))
+  const nodes = report.nodes.map(node => ({ ...node, milestones: node.kind === 'component' || node.kind === 'relation'
+    ? scopes.filter(scope => scope.keys.has(node.key)).map(scope => scope.id) : undefined }))
+  const architectureViews: Record<'structure' | 'progress', DashboardDiagram | null> = { structure: null, progress: null }
+  let architectureError: string | undefined
+  if (project.architecture && !report.issues.some(issue => issue.severity === 'error')) {
+    try {
+      const native = await nativeViews(project, report, readScope)
+      const layouts = JSON.parse(await readFile(native.layouts, 'utf8')) as Array<{
+        milestone: string | null; progress: boolean; diagram: DashboardDiagram
+      }>
+      for (const layout of layouts.filter(layout => layout.milestone === report.milestone)) {
+        architectureViews[layout.progress ? 'progress' : 'structure'] = layout.diagram
+      }
+    } catch (error) {
+      architectureError = (error as Error).message
+    }
+  } else {
+    architectureError = report.issues.find(issue => issue.severity === 'error')?.message
+  }
+  return { ...report, nodes, projectName: basename(root), milestones, architectureViews,
+    architecture: architectureViews.progress, architectureError }
+}
+
 export async function serve(root: string, port: number) {
-  const page = await readFile(new URL('./public/dashboard.html', import.meta.url))
-  const script = await readFile(new URL('./public/dashboard.js', import.meta.url))
-  const css = await readFile(new URL('./public/dashboard.css', import.meta.url))
+  const assets = new Map<string, { type: string; content: Buffer }>()
+  for (const [name, type] of [
+    ['dashboard.html', 'text/html'], ['dashboard.js', 'text/javascript'], ['dashboard.css', 'text/css'],
+    ['architecture-diagram.js', 'text/javascript'], ['architecture-diagram.css', 'text/css'],
+    ['trace-inspector.js', 'text/javascript'], ['trace-inspector.css', 'text/css'],
+    ['project-trace.svg', 'image/svg+xml'],
+  ]) {
+    const content = await readFile(new URL('./public/' + name, import.meta.url))
+    assets.set(name === 'dashboard.html' ? '/' : '/' + name, { type: type + '; charset=utf-8', content })
+  }
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
     response.setHeader('X-Content-Type-Options', 'nosniff')
@@ -22,26 +62,11 @@ export async function serve(root: string, port: number) {
     if (request.method !== 'GET') return send(405, 'text/plain', 'Method not allowed')
     try {
       const address = new URL(request.url ?? '/', 'http://127.0.0.1')
-      if (address.pathname === '/') return send(200, 'text/html; charset=utf-8', page)
-      if (address.pathname === '/dashboard.js') return send(200, 'text/javascript; charset=utf-8', script)
-      if (address.pathname === '/dashboard.css') return send(200, 'text/css; charset=utf-8', css)
+      const asset = assets.get(address.pathname)
+      if (asset) return send(200, asset.type, asset.content)
       if (address.pathname === '/api/report') {
-        const project = await loadProject(root)
-        const report = await buildReport(project, address.searchParams.get('milestone') || undefined)
-        let architecture = null
-        let architectureError: string | undefined
-        if (project.architecture && !project.graph.issues.some(issue => issue.severity === 'error')) {
-          try {
-            const native = await nativeViews(project, report)
-            const layouts = JSON.parse(await readFile(native.layouts, 'utf8')) as Array<{
-              milestone: string | null; progress: boolean; diagram: unknown
-            }>
-            architecture = layouts.find(view => view.milestone === report.milestone && view.progress)?.diagram
-          } catch (error) {
-            architectureError = (error as Error).message
-          }
-        }
-        return send(200, 'application/json; charset=utf-8', JSON.stringify({ ...report, architecture, architectureError }))
+        const report = await dashboardReport(root, address.searchParams.get('milestone') || undefined)
+        return send(200, 'application/json; charset=utf-8', JSON.stringify(report))
       }
       send(404, 'text/plain', 'Page not found')
     } catch (error) {

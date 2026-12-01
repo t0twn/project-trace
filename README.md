@@ -55,7 +55,7 @@ project-trace likec4
 project-trace serve
 ```
 
-The dashboard listens on localhost and updates from the current checkout. Its architecture view uses the native LikeC4 layout, with links into tasks, scenarios, Git and test evidence. Its Agents view shows recorded sessions, task assignments and the command to resume a session.
+The dashboard listens on localhost and updates from the current checkout. Select **Entire project** for the target architecture or choose a milestone to see its components, interactions and progress. **Structure** shows milestone membership and **Progress** shows the computed state of each component and interaction. Select a component or a labeled arrow to inspect its requirements, tasks, commits and test evidence. Its Agents view shows recorded sessions, task assignments and the command to resume a session.
 
 `sync` writes a rebuildable JSON and SQLite index, a traceability matrix in CSV, and Mermaid diagrams for architecture, progress and dependencies. The SQLite index has `entities`, `links`, `coverage` and `metadata` tables. The `matrix` command exports one row per requirement scenario as CSV or JSON. Reports read the current checkout and support `--json`.
 

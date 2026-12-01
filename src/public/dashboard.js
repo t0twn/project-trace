@@ -3,253 +3,359 @@ const view = $('#view')
 const detail = $('#detail')
 const summary = $('#summary')
 const milestone = $('#milestone')
+const titles = { architecture: 'Architecture overview', tasks: 'Development tasks', coverage: 'Requirement coverage', agents: 'Agent activity' }
+const stateNames = { planned: 'Planned', 'in-progress': 'In progress', implemented: 'Implemented', verified: 'Verified', blocked: 'Blocked', failed: 'Failed' }
 let report
+let nodes = new Map()
 let selection
+let trail = []
 let tab = 'architecture'
+let projection = 'progress'
+let diagram
 let requestNumber = 0
 let loading = false
 let reportDigest
 
 function element(tag, value, className) {
   const node = document.createElement(tag)
-  if (value) node.textContent = value
+  if (value != null) node.textContent = value
   if (className) node.className = className
   return node
 }
 
-function card(node, subtitle) {
-  const button = element('button', '', 'card')
-  button.type = 'button'
-  button.setAttribute('aria-pressed', String(selection === node.key))
-  button.append(element('strong', node.title), element('span', subtitle || node.id, 'id'))
-  if (node.state) {
-    const state = element('span', node.verification || node.state, 'state')
-    state.dataset.state = node.state
-    button.append(state)
+function icon(id) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('class', 'icon')
+  svg.setAttribute('aria-hidden', 'true')
+  const use = document.createElementNS(ns, 'use')
+  use.setAttribute('href', '#i-' + id)
+  svg.append(use)
+  return svg
+}
+
+const ofKind = kind => report.nodes.filter(node => node.kind === kind && !node.dependencyContext)
+const linked = (key, type) => nodes.get(report.edges.find(edge => edge.from === key && edge.type === type)?.to)
+const endpoints = node => [linked(node.key, 'source'), linked(node.key, 'target')].map(end => end?.title || 'Unknown').join(' → ')
+const countLabel = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's')
+
+function showInspector() {
+  renderTraceInspector({ detail, report, selection, onSelect: selectNode, canGoBack: trail.length > 0,
+    onBack: () => {
+      selection = trail.pop()
+      updateSelection()
+      focusInspector()
+    } })
+  const backToView = element('a', '↑ Back to ' + titles[tab].toLowerCase(), 'compact-return')
+  backToView.href = '#view'
+  detail.prepend(backToView)
+}
+
+function focusInspector() {
+  detail.querySelector('h2')?.focus({ preventScroll: true })
+  if (window.matchMedia('(max-width: 780px)').matches) detail.scrollIntoView({ block: 'start' })
+}
+
+function selectNode(key) {
+  if (!nodes.has(key)) return
+  const withinInspector = detail.contains(document.activeElement)
+  if (key !== selection) {
+    if (selection) trail.push(selection)
+    selection = key
+    updateSelection()
   }
-  button.addEventListener('click', () => {
-    const fromDetail = detail.contains(button)
-    selection = node.key
-    renderDetail()
-    for (const item of view.querySelectorAll('button[data-key]')) {
-      item.setAttribute('aria-pressed', String(item.dataset.key === selection))
+  if (withinInspector || window.matchMedia('(max-width: 780px)').matches) focusInspector()
+}
+
+function updateSelection() {
+  diagram?.updateSelection(selection)
+  for (const btn of view.querySelectorAll('button[data-entity]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.entity === selection))
+  }
+  showInspector()
+  detail.scrollTop = 0
+}
+
+function defaultSelection() {
+  if (tab === 'architecture') {
+    const interactions = ofKind('relation')
+    return (interactions.find(node => node.tests?.length) || ofKind('component')[0] || interactions[0])?.key
+  }
+  if (tab === 'tasks') return ofKind('task')[0]?.key
+  if (tab === 'coverage') return report.coverage[0]?.requirement.key
+  const session = report.sessions.find(item => nodes.has('task:' + item.task))
+  return session ? 'task:' + session.task : undefined
+}
+
+function metrics() {
+  const tasks = ofKind('task')
+  const components = ofKind('component')
+  const relations = ofKind('relation')
+  const verified = items => items.filter(node => node.state === 'verified').length
+  const cards = [
+    ['component', 'Components verified', verified(components), components.length],
+    ['relation', 'Interactions verified', verified(relations), relations.length],
+    ['tasks', 'Tasks implemented', tasks.filter(node => ['implemented', 'verified'].includes(node.state)).length, tasks.length],
+    ['verified', 'Required task weight verified', report.progress.verifiedWeight, report.progress.totalWeight],
+  ]
+  $('#metrics').replaceChildren(...cards.map(([glyph, label, achieved, total]) => {
+    const part = element('div', null, 'metric')
+    const name = element('div', null, 'metric-label')
+    name.append(icon(glyph), label)
+    const value = element('div', total ? achieved : '—', 'metric-value')
+    if (total) value.append(element('small', '/ ' + total))
+    else value.title = 'No applicable items in this scope'
+    part.append(name, value)
+    if (total) {
+      const bar = element('progress')
+      bar.max = total
+      bar.value = achieved
+      bar.setAttribute('aria-hidden', 'true')
+      part.append(bar)
     }
-    if (fromDetail) detail.querySelector('h2').focus()
-  })
-  button.dataset.key = node.key
+    return part
+  }))
+}
+
+function panel(title, count, subtitle) {
+  const section = element('section', null, 'panel')
+  const header = element('div', null, 'panel-head')
+  const label = element('div')
+  const heading = element('h2', title)
+  if (count != null) heading.append(element('span', count, 'counter'))
+  label.append(heading)
+  if (subtitle) label.append(element('p', subtitle, 'subtle'))
+  header.append(label)
+  section.append(header)
+  return { section, header }
+}
+
+function status(node) {
+  const badge = element('span', stateNames[node.state] || node.state, 'status')
+  badge.dataset.state = node.state
+  return badge
+}
+
+function entityButton(node, subtitle, mono = false) {
+  const button = element('button', null, 'entity-row')
+  button.type = 'button'
+  button.dataset.entity = node.key
+  button.setAttribute('aria-pressed', String(selection === node.key))
+  const label = element('span', null, 'row-label')
+  label.append(element('strong', node.title))
+  if (subtitle) label.append(element('small', subtitle, mono ? 'mono' : ''))
+  button.append(label)
+  if (node.state) button.append(status(node))
+  button.addEventListener('click', () => selectNode(node.key))
   return button
 }
 
-const findNode = key => report.nodes.find(node => node.key === key)
-const outgoing = (key, type) => report.edges.find(edge => edge.from === key && edge.type === type)?.to
+function listPanel(title, entries, subtitle, empty, mono = false) {
+  const { section } = panel(title, entries.length)
+  if (!entries.length) section.append(element('p', empty, 'empty'))
+  const list = element('ul', null, 'entity-list')
+  for (const node of entries) {
+    const row = element('li')
+    row.append(entityButton(node, subtitle(node), mono))
+    list.append(row)
+  }
+  section.append(list)
+  return section
+}
+
+function entityLink(key) {
+  const node = nodes.get(key)
+  if (!node) return element('span', key)
+  const button = element('button', node.title, 'detail-link')
+  button.type = 'button'
+  button.title = node.id
+  button.addEventListener('click', () => selectNode(key))
+  return button
+}
 
 function architecture() {
-  const layout = report.architecture
-  if (!layout?.nodes.length) {
-    return element('p', report.architectureError || 'No architecture to render in this view.', 'note')
+  const components = ofKind('component')
+  const relations = ofKind('relation')
+  const { section, header } = panel(report.milestone ? report.milestone + ' architecture' : 'Target architecture',
+    undefined, countLabel(components.length, 'component') + ' · ' + countLabel(relations.length, 'interaction'))
+  section.classList.add('map-panel')
+  const control = element('div', null, 'segmented')
+  control.setAttribute('role', 'group')
+  control.setAttribute('aria-label', 'Architecture projection')
+  for (const [id, title] of [['structure', 'Structure'], ['progress', 'Progress']]) {
+    const button = element('button', title)
+    button.type = 'button'
+    button.setAttribute('aria-pressed', String(id === projection))
+    button.addEventListener('click', () => {
+      if (projection === id) return
+      projection = id
+      renderView()
+      view.querySelector('.segmented [aria-pressed="true"]')?.focus({ preventScroll: true })
+    })
+    control.append(button)
   }
-  const scale = .57
-  const pad = 16
-  const width = Math.ceil(layout.bounds.width * scale) + pad * 2
-  const height = Math.ceil(layout.bounds.height * scale) + pad * 2
-  const x = value => (value - layout.bounds.x) * scale + pad
-  const y = value => (value - layout.bounds.y) * scale + pad
-  const scroller = element('div', '', 'graph-scroll')
-  const graph = element('div', '', 'native-graph')
-  graph.style.width = width + 'px'
-  graph.style.height = height + 'px'
-  const canvas = element('canvas')
-  canvas.setAttribute('aria-hidden', 'true')
-  const density = window.devicePixelRatio || 1
-  canvas.width = Math.ceil(width * density)
-  canvas.height = Math.ceil(height * density)
-  canvas.style.width = width + 'px'
-  canvas.style.height = height + 'px'
-  graph.append(canvas)
-  scroller.append(graph)
-  const nodes = new Map(report.nodes.filter(node => node.architectureName).map(node => [node.architectureName, node]))
-  for (const position of [...layout.nodes].sort((left, right) => left.level - right.level)) {
-    const node = nodes.get(position.modelRef)
-    if (!node) continue
-    const button = card(node)
-    button.classList.add(position.children.length ? 'native-group' : 'native-node')
-    button.style.left = x(position.x) + 'px'
-    button.style.top = y(position.y) + 'px'
-    button.style.width = position.width * scale + 'px'
-    button.style.height = position.height * scale + 'px'
-    graph.append(button)
-  }
-  const context = canvas.getContext('2d')
-  context.scale(density, density)
-  const colors = { green: '#18723d', red: '#b42318', purple: '#6938a7', blue: '#175895', indigo: '#3646a0' }
-  for (const edge of layout.edges) {
-    if (edge.points.length < 2) continue
-    const [[startX, startY], ...points] = edge.points
-    context.strokeStyle = colors[edge.color] || '#7790aa'
-    context.lineWidth = 2
-    context.setLineDash(edge.line === 'dashed' ? [4, 4] : [])
-    context.beginPath()
-    context.moveTo(x(startX), y(startY))
-    for (let index = 0; index < points.length;) {
-      if (points.length - index >= 3) {
-        const [a, b, c] = points.slice(index, index + 3)
-        context.bezierCurveTo(x(a[0]), y(a[1]), x(b[0]), y(b[1]), x(c[0]), y(c[1]))
-        index += 3
-      } else {
-        const [px, py] = points[index++]
-        context.lineTo(x(px), y(py))
+  header.append(control)
+  const layout = report.architectureViews?.[projection]
+  if (layout?.nodes?.length) {
+    diagram = renderArchitectureDiagram({ report, layout, progress: projection === 'progress', selection, onSelect: selectNode })
+    section.append(diagram)
+    if (projection === 'progress') {
+      const states = new Set([...components, ...relations].map(node => node.state))
+      const legend = element('ul', null, 'legend')
+      legend.setAttribute('aria-label', 'States present in this view')
+      for (const [state, label] of Object.entries(stateNames)) {
+        if (!states.has(state)) continue
+        const item = element('li', label)
+        item.dataset.state = state
+        legend.append(item)
       }
+      section.append(legend)
     }
-    if (edge.head !== 'none') {
-      const [bx, by] = points.at(-1)
-      const [ax, ay] = points.at(-2) || [startX, startY]
-      const angle = Math.atan2(by - ay, bx - ax)
-      for (const rotation of [-.55, .55]) {
-        context.moveTo(x(bx), y(by))
-        context.lineTo(x(bx) - 8 * Math.cos(angle + rotation), y(by) - 8 * Math.sin(angle + rotation))
-      }
-    }
-    context.stroke()
+  } else {
+    const problem = report.architectureError || (report.issues.some(issue => issue.severity === 'error')
+      ? 'Resolve the trace diagnostics below to generate the architecture map.'
+      : 'No architecture elements in this scope.')
+    section.append(element('p', problem, 'empty'))
   }
-  return scroller
+  view.append(section)
+  if (!layout?.nodes?.length && components.length) {
+    view.append(listPanel('Components', components, node => node.id, 'No components in this scope.', true))
+  }
+  view.append(listPanel('Interactions', relations, endpoints, 'No interactions in this scope.'))
 }
 
-function list(parent, nodes, subtitle) {
-  if (!nodes.length) {
-    parent.append(element('p', 'No entries in this view.', 'note'))
-    return
+function tasks() {
+  view.append(listPanel('Task checklist', ofKind('task'), node => node.id +
+    (node.optional ? ' · optional' : '') + (node.blockers?.length ? ' · Waiting for ' +
+    node.blockers.map(key => nodes.get(key)?.id || key).join(', ') : ''), 'No tasks in this scope.', true))
+  const edges = report.edges.filter(edge => edge.type === 'depends_on')
+  if (!edges.length) return
+  const { section } = panel('Task dependencies', edges.length, 'Prerequisite → dependent task')
+  const list = element('ul', null, 'entity-list')
+  for (const edge of edges) {
+    const row = element('li', null, 'dependency')
+    row.append(entityLink(edge.to), '→', entityLink(edge.from))
+    list.append(row)
   }
-  const items = element('ul', '', 'list')
-  for (const node of nodes) {
-    const row = element('li')
-    row.append(card(node, subtitle?.(node)))
-    items.append(row)
-  }
-  parent.append(items)
+  section.append(list)
+  view.append(section)
 }
 
-function renderDetail() {
-  const node = findNode(selection)
-  const heading = element('h2', node?.title || 'Trace details')
-  heading.tabIndex = -1
-  detail.replaceChildren(heading)
-  if (!node) {
-    detail.append(element('p', 'Select an item to view its links and evidence.'))
-    return
-  }
-  detail.append(element('p', node.kind + ' · ' + node.id, 'id'))
-  if (node.source) detail.append(element('p', node.source.path + (node.source.line ? ':' + node.source.line : ''), 'id'))
-  if (node.description) detail.append(element('pre', node.description))
-  if (node.evidence) {
-    const run = node.evidence
-    detail.append(element('p', [run.result, run.commit?.slice(0, 12) ?? 'uncommitted', run.finished_at, run.reason]
-      .filter(Boolean).join(' · '), 'note'))
-    if (run.ci) {
-      const text = run.ci.provider + ' · ' + run.ci.run + (run.ci.attempt ? ' · attempt ' + run.ci.attempt : '')
-      const provenance = element(run.ci.url ? 'a' : 'p', text, 'note')
-      if (run.ci.url) {
-        provenance.href = run.ci.url
-        provenance.rel = 'noreferrer'
-        provenance.target = '_blank'
-      }
-      detail.append(provenance)
+function coverage() {
+  const { section } = panel('Requirements and scenarios', report.coverage.length)
+  if (!report.coverage.length) section.append(element('p', 'No tracked requirements in this scope.', 'empty'))
+  for (const { requirement, scenarios } of report.coverage) {
+    const group = element('div', null, 'requirement-row')
+    group.append(entityButton(requirement, requirement.id + ' · ' + countLabel(scenarios.length, 'scenario'), true))
+    const list = element('ul', null, 'scenario-list')
+    for (const scenario of scenarios) {
+      const node = nodes.get('scenario:' + scenario.id)
+      if (!node) continue
+      const row = element('li')
+      row.append(entityButton(node, scenario.id + ' · ' + countLabel(scenario.tests.length, 'linked test'), true))
+      list.append(row)
     }
+    group.append(list)
+    section.append(group)
   }
-  if (node.agents?.length) detail.append(element('p', node.agents.map(event => event.agent).join(', '), 'note'))
-  const adjacent = report.edges.filter(edge => edge.from === node.key || edge.to === node.key)
-  const keys = new Map(adjacent.map(edge => [edge.from === node.key ? edge.to : edge.from, edge.type]))
-  for (const key of [...(node.tests ?? []), ...(node.tasks ?? [])]) {
-    if (key !== node.key && !keys.has(key)) keys.set(key, 'progress')
-  }
-  detail.append(element('h3', 'Related items'))
-  list(detail, [...keys.keys()].map(findNode).filter(Boolean), item => keys.get(item.key).replaceAll('_', ' ') + ' · ' + item.id)
+  view.append(section)
 }
 
-function render() {
-  if (!report) return
+function agents() {
+  const { section } = panel('Recorded sessions', report.sessions.length)
+  if (!report.sessions.length) section.append(element('p', 'No agent sessions recorded in this scope.', 'empty'))
+  for (const activity of report.sessions) {
+    const row = element('article', null, 'session')
+    const resume = activity.client === 'codex' ? 'codex resume ' : 'claude --resume '
+    row.append(element('strong', [activity.client, activity.agentType, activity.state].filter(Boolean).join(' · ')),
+      element('p', resume + activity.session, 'code-text'), element('time', activity.lastSeen, 'subtle'))
+    if (activity.task) row.append(entityLink('task:' + activity.task))
+    section.append(row)
+  }
+  view.append(section)
+}
+
+function diagnostics() {
+  const area = $('#diagnostics')
+  area.replaceChildren()
+  if (!report.issues.length) return
+  const disclosure = element('details')
+  disclosure.append(element('summary', countLabel(report.issues.length, 'trace diagnostic') + ' in the project'))
+  const list = element('ul')
+  for (const issue of report.issues) {
+    const source = issue.source
+    list.append(element('li', [issue.severity, issue.message, source && source.path + (source.line ? ':' + source.line : '')]
+      .filter(Boolean).join(' · ')))
+  }
+  disclosure.append(list)
+  area.append(disclosure)
+}
+
+function renderView() {
+  diagram?.dispose?.()
+  diagram = undefined
   view.replaceChildren()
-  if (tab === 'architecture') {
-    view.append(element('h2', report.milestone ? report.milestone + ' architecture' : 'Target architecture'))
-    view.append(architecture(), element('h3', 'Interactions'))
-    list(view, report.nodes.filter(node => node.kind === 'relation'), node =>
-      [outgoing(node.key, 'source'), outgoing(node.key, 'target')].map(id => findNode(id)?.title || '?').join(' → '))
+  const renderTab = { architecture, tasks, coverage, agents }
+  renderTab[tab]()
+  showInspector()
+}
+
+function populateScopes(data) {
+  const current = data.milestone || ''
+  const group = element('optgroup')
+  group.label = 'Milestones'
+  for (const entry of data.milestones) {
+    const option = new Option(entry.id, entry.id)
+    option.title = entry.title
+    group.append(option)
   }
-  if (tab === 'tasks') {
-    view.append(element('h2', 'Tasks'))
-    list(view, report.nodes.filter(node => node.kind === 'task' && !node.dependencyContext), node =>
-      node.blockers?.length ? node.id + ' · waiting for ' + node.blockers.map(key => key.slice(5)).join(', ') : node.id)
-    const dependencies = report.edges.filter(edge => edge.type === 'depends_on')
-    if (dependencies.length) {
-      view.append(element('h3', 'Task dependencies'))
-      const rows = element('ul', '', 'list')
-      for (const dependency of dependencies) {
-        const row = element('li', '', 'dependency')
-        row.append(card(findNode(dependency.to)), element('span', '→'), card(findNode(dependency.from)))
-        rows.append(row)
-      }
-      view.append(rows)
-    }
-  }
-  if (tab === 'coverage') {
-    view.append(element('h2', 'Requirement coverage'))
-    for (const item of report.coverage) {
-      const group = element('article', '', 'requirement')
-      group.append(card(item.requirement))
-      list(group, item.scenarios.map(scenario => findNode('scenario:' + scenario.id)).filter(Boolean))
-      view.append(group)
-    }
-    if (!report.coverage.length) view.append(element('p', 'No tracked requirements in this view.', 'note'))
-  }
-  if (tab === 'agents') {
-    view.append(element('h2', 'Agent activity'))
-    const sessions = report.sessions || []
-    if (!sessions.length) view.append(element('p', 'No recorded agent sessions in this view.', 'note'))
-    const entries = element('ul', '', 'list')
-    for (const activity of sessions) {
-      const row = element('li', '', 'agent-session')
-      const line = element('strong', [activity.client, activity.agentType, activity.state].filter(Boolean).join(' · '))
-      const command = activity.client === 'codex' ? 'codex resume ' : 'claude --resume '
-      row.append(line, element('p', command + activity.session, 'id'), element('time', activity.lastSeen, 'note'))
-      const task = findNode('task:' + activity.task)
-      if (task) row.append(card(task))
-      entries.append(row)
-    }
-    view.append(entries)
-  }
-  renderDetail()
+  milestone.replaceChildren(new Option('Entire project', ''), group)
+  milestone.value = current
 }
 
 async function load(quiet = false) {
   if (quiet && loading) return
   loading = true
   const request = ++requestNumber
-  if (!quiet) summary.textContent = 'Loading project…'
+  const scope = milestone.value
+  if (!report || scope !== (report.milestone || '')) $('#workspace').hidden = true
+  if (!quiet) summary.textContent = 'Loading…'
   try {
-    const response = await fetch('/api/report?' + new URLSearchParams({ milestone: milestone.value }))
+    const response = await fetch('/api/report?' + new URLSearchParams({ milestone: scope }))
     const data = await response.json()
-    if (!response.ok) throw new Error(data.error)
+    if (!response.ok) throw new Error(data.error || 'Report unavailable')
     if (request !== requestNumber) return
     const digest = JSON.stringify(data)
-    if (quiet && digest === reportDigest) return
-    reportDigest = digest
-    report = data
-    if (!milestone.value) {
-      milestone.replaceChildren(new Option('All milestones', ''))
-      for (const node of report.nodes.filter(node => node.kind === 'milestone')) {
-        milestone.add(new Option(node.id, node.id))
-      }
+    if (digest === reportDigest) {
+      summary.textContent = data.snapshot.commit?.slice(0, 12) || 'Uncommitted'
+      $('#workspace').hidden = false
+      return
     }
-    const tasks = data.nodes.filter(node => node.kind === 'task' && !node.dependencyContext)
-    const closed = tasks.filter(node => node.state === 'implemented' || node.state === 'verified').length
-    summary.textContent = closed + '/' + tasks.length + ' tasks implemented · ' +
-      data.progress.verifiedWeight + '/' + data.progress.totalWeight + ' required weight verified · ' +
-      (data.snapshot.commit?.slice(0, 12) ?? 'Uncommitted') +
-      (data.issues.length ? ' · ' + data.issues.length + ' trace diagnostics' : '')
-    render()
+    const scopeChanged = !report || report.milestone !== data.milestone
+    report = data
+    nodes = new Map(report.nodes.map(node => [node.key, node]))
+    if (!nodes.has(selection)) {
+      selection = defaultSelection()
+      trail = []
+    } else trail = scopeChanged ? [] : trail.filter(key => nodes.has(key))
+    populateScopes(data)
+    summary.textContent = data.snapshot.commit?.slice(0, 12) || 'Uncommitted'
+    $('#project-name').textContent = data.projectName
+    $('#notice').hidden = true
+    $('#workspace').hidden = false
+    metrics()
+    diagnostics()
+    renderView()
+    if (scopeChanged) detail.scrollTop = 0
+    reportDigest = digest
   } catch (error) {
-    if (request === requestNumber) {
-      summary.textContent = error.message
-      reportDigest = undefined
+    if (request !== requestNumber) return
+    reportDigest = undefined
+    summary.textContent = 'Refresh failed'
+    $('#notice').textContent = error.message
+    $('#notice').hidden = false
+    if (report && scope === (report.milestone || '')) {
+      $('#notice').textContent += ' · Showing the last loaded report.'
     }
   } finally {
     if (request === requestNumber) loading = false
@@ -260,7 +366,12 @@ document.querySelectorAll('nav button').forEach(button => {
   button.addEventListener('click', () => {
     tab = button.dataset.view
     document.querySelectorAll('nav button').forEach(item => item.setAttribute('aria-pressed', String(item === button)))
-    render()
+    $('#page-title').textContent = titles[tab]
+    if (!report) return
+    selection = defaultSelection()
+    trail = []
+    renderView()
+    detail.scrollTop = 0
   })
 })
 $('#refresh').addEventListener('click', () => load())

@@ -1,0 +1,115 @@
+#detail { padding: 0; min-width: 0; }
+.ti-panel {
+  --ti-ink: #1c3542;
+  --ti-muted: #516873;
+  --ti-line: #e0e8e8;
+  --ti-accent: #176f69;
+  color: var(--ti-ink);
+  background: #fff;
+  border-radius: inherit;
+  overflow-wrap: anywhere;
+}
+.ti-panel svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: inherit;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ti-panel code {
+  color: #4b626f;
+  font: 0.94em ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.ti-bar {
+  min-height: 49px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 17px;
+  border-bottom: 1px solid var(--ti-line);
+}
+.ti-panel-label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
+.ti-panel-label svg { color: var(--ti-accent); }
+.ti-panel button.ti-back {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 4px 6px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--ti-accent); font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.ti-back svg { width: 14px; height: 14px; }
+.ti-panel button.ti-back:hover { background: #edf6f4; }
+.ti-heading { padding: 19px 17px 16px; }
+.ti-type { color: var(--ti-accent); font-size: 10.5px; font-weight: 750; letter-spacing: .095em; text-transform: uppercase; }
+.ti-panel h2.ti-title {
+  margin: 5px 0 8px; color: var(--ti-ink);
+  font-size: 22px; font-weight: 650; line-height: 1.2; letter-spacing: -.035em;
+}
+.ti-meta, .ti-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.ti-meta:empty, .ti-row-meta:empty { display: none; }
+.ti-meta .ti-id { font-size: 11.5px; }
+.ti-scope { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: baseline; color: var(--ti-muted); margin: 12px 0 0; font-size: 12px; }
+.ti-scope strong { font: 600 11px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ti-ink); }
+.ti-evidence-summary { margin: 10px 0 0; color: var(--ti-muted); font-size: 12px; line-height: 1.5; }
+.ti-endpoints { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; margin-top: 11px; color: var(--ti-muted); font-size: 12px; }
+.ti-endpoints button { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ti-accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ti-chip {
+  display: inline-flex; gap: 5px; align-items: center; white-space: nowrap;
+  border-radius: 4px; padding: 2px 6px; background: #eff2f4; color: #516371;
+  font: 600 10.5px/1.4 system-ui, sans-serif; letter-spacing: 0;
+}
+.ti-chip::before { content: ''; background: currentColor; width: 5px; height: 5px; border-radius: 50%; }
+.ti-chip[data-status="verified"], .ti-chip[data-status="passed"] { background: #e5f5ed; color: #1f714a; }
+.ti-chip[data-status="failed"], .ti-chip[data-status="invalid"] { background: #ffeded; color: #a6363b; }
+.ti-chip[data-status="blocked"] { background: #fcf3dc; color: #8a5b11; }
+.ti-chip[data-status="stale"], .ti-chip[data-status="missing"] { background: #fff1d9; color: #875a12; }
+.ti-chip[data-status="in-progress"] { background: #e8f1fa; color: #365f8d; }
+.ti-chip[data-status="implemented"] { background: #f1eef9; color: #58498c; }
+.ti-section, .ti-panel > .ti-disclosure, .ti-source { border-top: 1px solid var(--ti-line); }
+.ti-section { padding: 14px 17px 11px; }
+.ti-panel h3.ti-subhead, .ti-panel > .ti-disclosure > summary {
+  display: flex; align-items: center; gap: 7px;
+  color: var(--ti-ink); font-size: 12.5px; line-height: 1.4; font-weight: 650;
+}
+.ti-panel h3.ti-subhead { margin: 0 0 7px; }
+.ti-count { display: inline-grid; min-width: 17px; padding: 1px 4px; place-items: center; border-radius: 4px; background: #eef3f3; color: #526873; font-size: 10.5px; font-weight: 600; }
+.ti-panel button.ti-row {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  min-height: 42px; padding: 5px 4px; margin: 0; border: 0; border-radius: 4px;
+  cursor: pointer; text-align: start; background: transparent; color: var(--ti-ink); font: inherit;
+}
+.ti-panel button.ti-row:hover { background: #f1f7f6; }
+.ti-panel .ti-row:focus-visible, .ti-panel .ti-back:focus-visible, .ti-panel summary:focus-visible {
+  outline: 2px solid var(--ti-accent); outline-offset: 1px;
+}
+.ti-row svg { width: 13px; color: #6e898d; }
+.ti-row-text { display: grid; min-width: 0; gap: 4px; }
+.ti-row-title { font-size: 12.5px; font-weight: 550; line-height: 1.4; }
+.ti-row-meta { color: var(--ti-muted); font-size: 11px; line-height: 1.3; }
+.ti-row-meta .ti-chip { font-size: 10px; padding: 1px 5px; }
+.ti-panel > .ti-disclosure { padding: 0 17px; }
+.ti-panel summary { list-style: none; cursor: pointer; }
+.ti-panel summary::-webkit-details-marker { display: none; }
+.ti-panel > .ti-disclosure > summary { min-height: 39px; padding: 8px 0; }
+.ti-panel .ti-disclosure > summary::after { content: ''; width: 6px; height: 6px; border-right: 1.4px solid #648385; border-bottom: 1.4px solid #648385; transform: rotate(45deg); margin: -3px 4px 0 auto; }
+.ti-panel .ti-disclosure[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
+.ti-panel .ti-disclosure[open] { padding-bottom: 7px; }
+.ti-section > .ti-disclosure > summary {
+  display: flex; align-items: center; gap: 6px; width: max-content; max-width: 100%;
+  padding: 6px 4px; color: var(--ti-accent); font-size: 11.5px; font-weight: 600;
+}
+.ti-source { display: flex; align-items: flex-start; gap: 7px; padding: 12px 17px; color: #526c78; }
+.ti-source svg { flex: none; width: 14px; height: 15px; margin-top: 1px; }
+.ti-source span, .ti-source code { display: block; font-size: 11px; line-height: 1.5; }
+.ti-fields { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 5px 10px; margin: 9px 0; font-size: 12px; line-height: 1.45; }
+.ti-fields dt { color: var(--ti-muted); }
+.ti-fields dd { margin: 0; color: var(--ti-ink); overflow-wrap: anywhere; }
+.ti-note, .ti-description, .ti-empty, .ti-run, .ti-agent { margin: 0; color: var(--ti-muted); font-size: 12px; line-height: 1.55; }
+.ti-description { white-space: pre-wrap; }
+.ti-panel > .ti-description { padding: 0 17px 15px; }
+.ti-empty { padding: 18px 17px; }
+.ti-run { display: block; color: var(--ti-accent); margin-top: 8px; }
+.ti-agent { display: grid; gap: 1px; padding: 5px 0; }

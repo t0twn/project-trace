@@ -4,29 +4,65 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Project Trace</title>
+  <link rel="icon" href="/project-trace.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/dashboard.css">
-  <script type="module" src="/dashboard.js"></script>
+  <link rel="stylesheet" href="/architecture-diagram.css">
+  <link rel="stylesheet" href="/trace-inspector.css">
+  <script defer src="/architecture-diagram.js"></script>
+  <script defer src="/trace-inspector.js"></script>
+  <script defer src="/dashboard.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Project Trace</h1>
-    <div class="controls">
-      <label for="milestone">Milestone</label>
-      <select id="milestone"><option value="">All milestones</option></select>
-      <button id="refresh" type="button">Refresh</button>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="i-architecture" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.5"/><path d="M12 8v5M5 17v-4h14v4"/><rect x="2" y="17" width="6" height="5" rx="1.3"/><rect x="16" y="17" width="6" height="5" rx="1.3"/></symbol>
+      <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3 6 2 2 4-5m-6 13 2 2 4-5m4-7h8m-8 10h8"/></symbol>
+      <symbol id="i-coverage" viewBox="0 0 24 24"><path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Zm0 0v15"/></symbol>
+      <symbol id="i-agents" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="15" rx="3"/><path d="M12 6V2m-5 10h1m8 0h1m-8 5h6"/></symbol>
+      <symbol id="i-revision" viewBox="0 0 24 24"><path d="M2 12h5m10 0h5"/><circle cx="12" cy="12" r="5"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0 .2 7M20 3v5h-5"/></symbol>
+      <symbol id="i-project" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+      <symbol id="i-component" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10 9-5M3 7l9 5v10"/></symbol>
+      <symbol id="i-relation" viewBox="0 0 24 24"><path d="M7 6h5a5 5 0 0 1 5 5v7m-4-4 4 4 4-4"/><circle cx="5" cy="6" r="2"/></symbol>
+      <symbol id="i-verified" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-3 8-8 11-5-3-8-6-8-11V5Zm-4 10 3 3 5-6"/></symbol>
+    </defs>
+  </svg>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="wordmark">
+        <img src="/project-trace.svg" alt="" width="30" height="30">
+        <span>Project Trace</span>
+      </div>
+      <nav aria-label="Project views">
+        <button type="button" data-view="architecture" aria-pressed="true"><svg class="icon"><use href="#i-architecture"/></svg>Architecture</button>
+        <button type="button" data-view="tasks" aria-pressed="false"><svg class="icon"><use href="#i-tasks"/></svg>Tasks</button>
+        <button type="button" data-view="coverage" aria-pressed="false"><svg class="icon"><use href="#i-coverage"/></svg>Requirements</button>
+        <button type="button" data-view="agents" aria-pressed="false"><svg class="icon"><use href="#i-agents"/></svg>Agents</button>
+      </nav>
+      <div class="header-actions">
+        <span id="revision" title="Git revision"><svg class="icon"><use href="#i-revision"/></svg><span id="summary" role="status">Loading…</span></span>
+        <button type="button" class="icon-button" id="refresh" aria-label="Refresh report" title="Refresh report"><svg class="icon"><use href="#i-refresh"/></svg></button>
+      </div>
     </div>
   </header>
   <main>
-    <nav aria-label="Project views">
-      <button data-view="architecture" aria-pressed="true">Architecture</button>
-      <button data-view="tasks" aria-pressed="false">Tasks</button>
-      <button data-view="coverage" aria-pressed="false">Coverage</button>
-      <button data-view="agents" aria-pressed="false">Agents</button>
-    </nav>
-    <p id="summary" role="status"></p>
-    <div class="content">
-      <section id="view" aria-label="Current view"></section>
-      <aside id="detail" aria-label="Trace details"><h2>Trace details</h2><p>Select an item to view its links and evidence.</p></aside>
+    <div class="page-heading">
+      <div>
+        <p class="repository"><svg class="icon" aria-hidden="true"><use href="#i-project"/></svg><span id="project-name">Repository</span></p>
+        <h1 id="page-title">Architecture overview</h1>
+      </div>
+      <label class="scope" for="milestone">Project scope
+        <select id="milestone"><option value="">Entire project</option></select>
+      </label>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <div id="workspace" hidden>
+      <div id="metrics" class="metrics" aria-label="Progress in the selected scope"></div>
+      <div class="content">
+        <section id="view" aria-label="Current view"></section>
+        <aside id="detail" class="panel" aria-label="Trace inspector"></aside>
+      </div>
+      <div id="diagnostics"></div>
     </div>
   </main>
 </body>

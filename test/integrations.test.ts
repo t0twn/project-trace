@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { LikeC4 } from 'likec4'
+import { dashboardReport } from '../src/server.ts'
 
 const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 const example = fileURLToPath(new URL('../examples/tasklist/', import.meta.url))
@@ -181,6 +182,30 @@ test('native LikeC4 workspace renders target, milestone and verified interaction
   } finally {
     await c4.dispose()
   }
+})
+
+test('dashboard projections keep milestone membership and preserve parallel interaction identities', async t => {
+  const root = await project(t)
+  const modelFile = join(root, 'docs/architecture/model.c4')
+  const model = await readFile(modelFile, 'utf8')
+  await writeFile(modelFile, model.replace('  cli -> storage', "  cli -> planner 'Selects ready tasks'\n  cli -> storage"))
+  const target = await dashboardReport(root)
+  assert.equal(target.projectName, basename(root))
+  assert.deepEqual(target.nodes.find(node => node.id === 'exporter')?.milestones, [])
+  assert.deepEqual(target.nodes.find(node => node.id === 'cli_to_planner')?.milestones, ['MVP'])
+  const planner = target.architectureViews.structure?.edges.filter(edge => edge.target === 'planner') ?? []
+  const expected = target.nodes.filter(node => node.kind === 'relation' && node.title === 'Selects ready tasks')
+  assert.equal(expected.length, 2)
+  assert.deepEqual(planner.flatMap(edge => edge.traceRelations).sort(), expected.map(node => node.key).sort())
+  const mvp = await dashboardReport(root, 'MVP')
+  assert.deepEqual(mvp.milestones, target.milestones)
+  assert.equal(mvp.architecture, mvp.architectureViews.progress)
+  for (const layout of Object.values(mvp.architectureViews)) {
+    assert.ok(layout)
+    assert.equal(layout.nodes.some(node => node.modelRef === 'exporter'), false)
+    assert.deepEqual(layout.edges.filter(edge => edge.target === 'planner').flatMap(edge => edge.traceRelations), ['relation:cli_to_planner'])
+  }
+  await assert.rejects(() => dashboardReport(root, 'absent'), /Unknown milestone/)
 })
 
 test('GitHub watch imports the exact workflow attempt and rebuilds an inspectable SQLite graph', async t => {

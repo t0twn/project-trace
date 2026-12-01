@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { LikeC4 } from 'likec4'
+import { declarationKey } from './architecture.ts'
 import type { WorkspaceEntry } from './architecture-workspace.ts'
 import { materializeWorkspace, privateArchitectureDirectory, workspaceEntries } from './architecture-workspace.ts'
 import { atomicWrite, entries, exists, prepareState } from './files.ts'
@@ -51,7 +52,8 @@ function renderView(view: Projection) {
 }
 
 async function generationKey(folder: string, inputs: WorkspaceEntry[], source: string, model: string) {
-  const hash = createHash('sha256').update(JSON.stringify([model, source]))
+  // Include the layout format so older caches without edge trace keys get rebuilt.
+  const hash = createHash('sha256').update(JSON.stringify([2, model, source]))
   for (const { path, link, directory } of inputs) {
     hash.update(JSON.stringify([path, link, directory]))
     if (!link) hash.update(createHash('sha256').update(await readFile(join(folder, path))).digest())
@@ -72,10 +74,10 @@ async function expireGenerations(parent: string, current: string, cutoff = Date.
   }
 }
 
-export async function nativeViews(project: Project, full?: Report) {
+export async function nativeViews(project: Project, full?: Report, captured?: Awaited<ReturnType<typeof reportContext>>) {
   const architecture = project.architecture
   if (!architecture) throw new Error('A valid LikeC4 architecture is required for native views')
-  const report = await reportContext(project)
+  const report = captured ?? await reportContext(project)
   const base = report()
   if (full && !matches(full.snapshot, base.snapshot)) throw new Error('The checkout changed while computing native views')
   const scoped = project.graph.of('milestone').map(node => ({ node, report: report(node.id) }))
@@ -121,8 +123,25 @@ export async function nativeViews(project: Project, full?: Report) {
         const errors = c4.getErrors()
         if (errors.length) throw new Error(errors.map(error => error.message).join('\n'))
         const views = await c4.layoutedModel(architecture.name)
-        const layout = definitions.map(view => ({ id: view.id, milestone: view.report.milestone, progress: view.progress,
-          diagram: views.view(view.id).$layouted }))
+        const traceKeys = new Map<string, string>()
+        for (const relation of views.relationships()) {
+          const traceId = relation.getMetadata('traceId')
+          if (typeof traceId === 'string') {
+            traceKeys.set(relation.id, 'relation:' + traceId)
+            continue
+          }
+          const located = c4.languageServices.locate({ relation: relation.id, projectId: architecture.name })
+          const declaration = declarationKey(stage, located)
+          const key = declaration && architecture.untaggedRelations.get(declaration)
+          if (key) traceKeys.set(relation.id, key)
+        }
+        const layout = definitions.map(view => {
+          const diagram = views.view(view.id).$layouted
+          const edges = diagram.edges.map(edge => ({ ...edge,
+            traceRelations: edge.relations.flatMap(id => traceKeys.get(id) ?? []),
+          }))
+          return { id: view.id, milestone: view.report.milestone, progress: view.progress, diagram: { ...diagram, edges } }
+        })
         await atomicWrite(join(stage, 'project-trace-layouts.json'), JSON.stringify(layout) + '\n')
       } finally {
         await c4.dispose()
