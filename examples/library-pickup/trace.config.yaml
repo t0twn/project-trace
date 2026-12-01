@@ -1,0 +1,4 @@
+version: 1
+architecture: docs/architecture
+milestones:
+  MVP: Reservation and pickup for one library copy

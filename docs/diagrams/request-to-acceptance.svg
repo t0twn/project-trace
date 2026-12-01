@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1100" viewBox="0 0 1080 1100" role="img" aria-labelledby="title desc">
+  <title id="title">图书馆预约取书 · 从需求到验收 · Library pickup from request to acceptance</title>
+  <desc id="desc">读者甲和乙先后预约同一本在借图书。还书后甲有取书资格，甲取消后资格顺延给乙。用户确认这条规则，开发者或 AI Agent 实现并提交变更，Project Trace 执行验证。用户试用最终版本并决定是否验收。The reader agrees on the pickup rule and tries the final revision. The developer or AI agent implements it, and Project Trace verifies it.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#405767"/>
+    </marker>
+    <marker id="retry" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#98502f"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; fill: #192e3a; }
+      .title { font-size: 27px; font-weight: 700; }
+      .subtitle { font-size: 16px; fill: #435967; }
+      .role { font-size: 20px; font-weight: 700; }
+      .en { font-size: 14px; fill: #425866; }
+      .user { color: #196756; }
+      .dev { color: #2e5781; }
+      .trace { color: #855021; }
+      .node rect { fill: white; stroke: currentColor; stroke-width: 1.25px; }
+      .step { fill: currentColor; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .action { font-size: 17px; font-weight: 650; }
+      .detail { font-size: 13px; fill: #3d5260; }
+      .return { font-size: 13px; fill: #8a472b; }
+      .flow, .rework { fill: none; stroke-width: 2px; stroke-linejoin: round; }
+      .flow { stroke: #405767; marker-end: url(#arrow); }
+      .rework { stroke: #98502f; stroke-dasharray: 5 4; marker-end: url(#retry); }
+      .branch { font-size: 13px; fill: #354d5b; }
+    </style>
+  </defs>
+  <rect width="1080" height="1100" fill="white"/>
+  <text x="28" y="38" class="title">图书馆预约取书 · 从需求到验收</text>
+  <text x="430" y="37" class="subtitle">Library pickup · From request to acceptance</text>
+  <text x="29" y="65" class="en">沿实线阅读，返工时按步号返回。 · Follow the solid arrows. Use the step numbers to return for rework.</text>
+
+  <!-- Each column belongs to one role. -->
+  <g>
+    <rect x="28" y="87" width="336" height="988" rx="12" fill="#eff8f4"/>
+    <rect x="372" y="87" width="336" height="988" rx="12" fill="#f0f5fa"/>
+    <rect x="716" y="87" width="336" height="988" rx="12" fill="#fcf6ed"/>
+    <g text-anchor="middle">
+      <text x="196" y="120" class="role">用户（图书馆读者）</text>
+      <text x="196" y="142" class="en">User · Library reader</text>
+      <text x="540" y="120" class="role">开发者或 AI Agent</text>
+      <text x="540" y="142" class="en">Developer or AI agent</text>
+      <text x="884" y="120" class="role">Project Trace</text>
+      <text x="884" y="142" class="en">自动校验与测试 · Automated checks</text>
+    </g>
+  </g>
+
+  <!-- Solid handoffs follow the delivery path. Dashed handoffs open a follow-up change. -->
+  <g class="flow">
+    <path d="M340 219 H392"/>
+    <path d="M540 260 V283 H196 V308"/>
+    <path d="M340 353 H392"/>
+    <path d="M684 353 H736"/>
+    <path d="M884 394 V419 H540 V442"/>
+    <path d="M684 487 H736"/>
+    <path d="M884 528 V553 H540 V576"/>
+    <path d="M684 621 H736"/>
+    <path d="M884 662 V687 H540 V710"/>
+    <path d="M684 755 H736"/>
+    <path d="M884 796 V821 H540 V844"/>
+    <path d="M396 889 H344"/>
+    <path d="M196 930 V978"/>
+  </g>
+  <g class="rework">
+    <path d="M262 930 V953 H540 V978"/>
+    <path d="M984 796 V1023 H688"/>
+  </g>
+  <text x="701" y="411" class="branch">有效 · Valid</text>
+  <text x="701" y="545" class="branch">通过 · Pass</text>
+  <text x="701" y="679" class="branch">通过 · Pass</text>
+  <text x="701" y="813" class="branch">通过 · Pass</text>
+  <text x="209" y="968" class="branch">符合 · Accept</text>
+  <text x="309" y="947" class="return">反馈差距 · Report a gap</text>
+  <text x="771" y="1014" class="return">最终验证失败 · Failed verification</text>
+
+  <!-- User lane -->
+  <g class="node user">
+    <g transform="translate(52 178)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">01</text><text x="43" y="26" class="action">提出需求</text>
+      <text x="43" y="48" class="en">Describe the need</text>
+      <text x="43" y="68" class="detail">“前一位取消预约后，我想取这本书。”</text>
+    </g>
+    <g transform="translate(52 312)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">03</text><text x="43" y="26" class="action">确认谁可以取书</text>
+      <text x="43" y="48" class="en">Confirm who may pick up the book</text>
+      <text x="43" y="68" class="return">需要澄清 · Clarify → 02</text>
+    </g>
+    <g transform="translate(52 848)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">13</text><text x="43" y="26" class="action">亲自试用交付版本</text>
+      <text x="43" y="48" class="en">Try the agreed pickup scenario</text>
+      <text x="43" y="68" class="detail">cancel → eligible → pickup</text>
+    </g>
+    <g transform="translate(52 982)">
+      <rect width="288" height="82" rx="9" style="fill:#196756"/><text x="13" y="34" class="step" style="fill:#fff">14</text>
+      <text x="43" y="34" class="action" style="fill:#fff">验收通过</text>
+      <text x="43" y="58" class="en" style="fill:#fff">Accept this revision</text>
+    </g>
+  </g>
+  <g transform="translate(66 535)">
+    <path d="M0 0 V190" fill="none" stroke="#85ac9e" stroke-width="3"/>
+    <text x="16" y="15" class="step" style="fill:#196756">SCN-HANDOFF</text>
+    <text x="16" y="45" class="en">甲、乙依次预约同一本在借图书。</text>
+    <text x="16" y="69" class="en">书归还后，甲有取书资格。</text>
+    <text x="16" y="93" class="en">甲取消后，仅乙能取书。</text>
+    <text x="16" y="126" class="detail">A and B reserve a borrowed copy, in order.</text>
+    <text x="16" y="148" class="detail">A can collect it when it is returned.</text>
+    <text x="16" y="170" class="detail">If A cancels, only B can collect it.</text>
+  </g>
+
+  <!-- Developer or AI agent lane -->
+  <g class="node dev">
+    <g transform="translate(396 178)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">02</text><text x="43" y="26" class="action">写下取消预约后的取书规则</text>
+      <text x="43" y="48" class="en">Specify pickup after cancellation</text>
+      <text x="43" y="68" class="detail">OpenSpec · spec.md</text>
+    </g>
+    <g transform="translate(396 312)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">04</text><text x="43" y="26" class="action">拆分任务，关联架构与测试</text>
+      <text x="43" y="48" class="en">Link tasks, architecture and tests</text>
+      <text x="43" y="68" class="detail">LikeC4 · tasks.md · trace.yaml</text>
+    </g>
+    <g transform="translate(396 446)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">06</text><text x="43" y="26" class="action">编写测试和实现，发起验证</text>
+      <text x="43" y="48" class="en">Write the test and code, then verify</text>
+      <text x="43" y="68" class="detail">verify --test TEST-HANDOFF</text>
+    </g>
+    <g transform="translate(396 580)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">08</text><text x="43" y="26" class="action">勾选任务，带任务 ID 提交</text>
+      <text x="43" y="48" class="en">Check off and commit the task</text>
+      <text x="43" y="68" class="detail">还有任务 · Next task → 06</text>
+    </g>
+    <g transform="translate(396 714)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">10</text><text x="43" y="26" class="action">同步规格，归档变更</text>
+      <text x="43" y="48" class="en">Sync specs and archive the change</text>
+      <text x="43" y="68" class="detail">OpenSpec</text>
+    </g>
+    <g transform="translate(396 848)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">12</text><text x="43" y="26" class="action">交付已验证的版本</text>
+      <text x="43" y="48" class="en">Hand over the verified revision</text>
+      <text x="43" y="68" class="detail">REQ-HANDOFF · Git commit</text>
+    </g>
+    <g transform="translate(396 982)">
+      <rect width="288" height="82" rx="9"/><text x="18" y="26" class="action">开启后续变更</text>
+      <text x="18" y="48" class="en">Open a follow-up change</text>
+      <text x="18" y="68" class="return">带着反馈重审场景 · Revisit scenarios → 02</text>
+    </g>
+  </g>
+
+  <!-- Project Trace lane -->
+  <g class="node trace">
+    <g transform="translate(740 312)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">05</text><text x="43" y="26" class="action">校验引用和任务依赖</text>
+      <text x="43" y="48" class="en">Validate links and dependencies</text>
+      <text x="43" y="68" class="return">引用或依赖有误 · Invalid links → 04</text>
+    </g>
+    <g transform="translate(740 446)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">07</text><text x="43" y="26" class="action">执行关联测试，记录证据</text>
+      <text x="43" y="48" class="en">Run linked tests and record evidence</text>
+      <text x="43" y="68" class="return">失败，返回修复 · Test fails → 06</text>
+    </g>
+    <g transform="translate(740 580)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">09</text><text x="43" y="26" class="action">验证里程碑，检查覆盖</text>
+      <text x="43" y="48" class="en">Verify milestone tests and coverage</text>
+      <text x="43" y="68" class="return">缺关联 → 04 · 测试失败 → 06</text>
+    </g>
+    <g transform="translate(740 714)">
+      <rect width="288" height="82" rx="9"/><text x="13" y="26" class="step">11</text><text x="43" y="26" class="action">在最终版本上重新验证</text>
+      <text x="43" y="48" class="en">Rerun tests on the delivery revision</text>
+      <text x="43" y="68" class="detail">Git HEAD + 工作区指纹 · Fingerprint</text>
+    </g>
+  </g>
+</svg>

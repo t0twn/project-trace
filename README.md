@@ -2,6 +2,20 @@
 
 Project Trace connects OpenSpec behavior, LikeC4 architecture, development tasks, Git and executable test evidence in one queryable graph. It runs locally and can run the same verification commands in CI.
 
+```mermaid
+flowchart LR
+    accTitle: How Project Trace builds a report
+    accDescr: OpenSpec, LikeC4, change manifests and reachable commits supply the trace graph. Project Trace combines the graph with local evidence and agent activity to report on the project or a milestone.
+    specs["OpenSpec specs and tasks"] --> traceGraph["Trace graph"]
+    model["LikeC4 architecture"] --> traceGraph
+    manifest["Change manifest<br/>trace.yaml"] --> traceGraph
+    git["Reachable Git commits"] --> traceGraph
+    traceGraph --> report["Project or<br/>milestone report"]
+    records["Test evidence and<br/>agent activity"] --> report
+    report --> views["CLI and dashboard"]
+    report --> exports["Indexes, matrix and diagrams"]
+```
+
 ## Start
 
 Requires Git and Node.js 24 or later.
@@ -17,10 +31,18 @@ To install the CLI from this checkout, run `npm pack`, then `npm install -g ./pr
 
 ## Change workflow
 
+### Library pickup, from a reader's request to acceptance
+
+Two readers reserve the same borrowed copy. When it comes back, only the first reader can collect it. If that reader cancels, the second reader should be able to collect it immediately. The reader confirms this rule and tries the delivered revision. The developer or AI agent implements it and runs Project Trace to gather the test evidence.
+
+![Three swimlanes follow a library reader's request. The reader confirms the pickup rule, the developer or AI agent implements it, Project Trace verifies it, and the reader tries canceling the first reservation and collecting the book as the second reader.](docs/diagrams/request-to-acceptance.svg)
+
+[图书馆预约取书 · 跟着泳道图走完 14 步中文实操](examples/library-pickup/README.md)
+
 1. Create an OpenSpec change with the installed `arch-driven` schema. Write its proposal, delta specs, design and architecture impact. Update the LikeC4 model.
 2. Add numbered task checkboxes and the trace manifest. Run `project-trace validate` before applying the change.
-3. Start an eligible slice with `project-trace task start TASK-001 --agent codex`. Run a focused command with `project-trace verify --test TEST-001`. Read the failure, change the implementation, and rerun verification.
-4. Check off completed work, stage the intended paths and run `project-trace commit -m "feat: deliver the slice" --task TASK-001`. The commit includes its `Change`, `Task` and derived `Requirement` trailers. A regular Git commit with those trailers is also indexed.
+3. In the active library change, once `TASK-QUEUE` is implemented, run `project-trace task start TASK-HANDOFF --agent codex` and `project-trace verify --test TEST-HANDOFF`. Read the failure, change the pickup rule and rerun verification.
+4. Check off completed work, stage the intended paths and run `project-trace commit -m "feat: pass pickup to the next reader" --task TASK-HANDOFF`. The commit includes its `Change`, `Task` and derived `Requirement` trailers. A regular Git commit with those trailers is also indexed.
 5. Run `project-trace verify --milestone MVP`, `project-trace coverage --milestone MVP --check` and `project-trace status --milestone MVP`. After OpenSpec sync and archive, run verification again on the resulting checkout.
 
 The shipped workflow skill can be used for requirements, glossary and ADR handoff, vertical task slices, and test-driven implementation. If you use Matt Pocock's local tickets, link the Markdown paths from `tasks[].tickets` in the change manifest. OpenSpec retains the task checklist and its completion state. The CLI executes verification and records evidence. The agent diagnoses and repairs defects.
@@ -46,7 +68,7 @@ The [trace template](scaffold/openspec/schemas/arch-driven/templates/trace.yaml)
 
 ```sh
 project-trace status --milestone MVP
-project-trace inspect component storage --depth 2
+project-trace inspect relation cli_to_pickup --depth 2
 project-trace coverage --milestone MVP
 project-trace diagram --milestone MVP --view progress > progress.mmd
 project-trace sync
@@ -61,7 +83,22 @@ The dashboard listens on localhost and updates from the current checkout. Select
 
 `likec4` prints the generated native workspace path. Open it with the LikeC4 extension or run `likec4 start "$(project-trace likec4)"` from a terminal. The workspace contains the target view, a milestone view per configured milestone, and progress views with element and interaction states. The last successful generation is listed in `.project-trace/likec4/current.json`. The original workspace remains the source of architecture definitions. Generations are reused while the model, its inputs and the rendered progress stay the same. A subsequent generation or refresh expires unused workspaces after 24 hours. With `architecture: .`, Project Trace stores the native workspace in the worktree’s private Git directory, copies the model documents, and links supporting resources back to the checkout. When switching to the repository root, a successful generation retires earlier cached workspaces inside the source tree. The current workspace path is always available through `project-trace likec4`. Keep LikeC4 project imports and description assets within the configured architecture directory so the workspace can be copied with its dependencies.
 
-A checked task with a reachable commit is implemented once its dependencies are implemented. A verified task also needs passing evidence for each explicitly expected scenario or implemented interaction. A relationship needs its own integration or end-to-end evidence. Relevant failures and dependency blockers are shown separately. Evidence includes Git HEAD and a fingerprint of tracked and unignored working files. A change to either makes prior evidence stale. Tests that change the fingerprint during execution produce invalid evidence. Run verification in the checkout and environment you want to attest, with tool dependencies installed. Test commands are executable project configuration. They run when `verify` or `ci run` is invoked. Set a positive integer `weight` for a task to change its share of milestone progress. `optional: true` excludes a task from required progress and architecture completion. Explicit dependencies on an optional task still apply.
+A checked task with a reachable commit is implemented once its dependencies are implemented. A verified task also needs passing evidence for each explicitly expected scenario or implemented interaction. A relationship needs its own integration or end-to-end evidence. Relevant failures and dependency blockers are shown separately. Set a positive integer `weight` for a task to change its share of milestone progress. `optional: true` excludes a task from required progress and architecture completion. Explicit dependencies on an optional task still apply.
+
+### How a test gets its status
+
+```mermaid
+flowchart TD
+    accTitle: How Project Trace selects test evidence
+    accDescr: A test with no recorded runs is missing. If runs exist but none match the current commit and working files, evidence is stale. Otherwise the latest matching run supplies the result.
+    runs{{"Any runs for this test?"}}
+    runs -->|No| missing["missing"]
+    runs -->|Yes| match{{"Does a run match HEAD and<br/>the working-tree fingerprint?"}}
+    match -->|No| stale["stale"]
+    match -->|Yes| result["Use the latest matching run<br/>passed, failed or invalid"]
+```
+
+Evidence includes Git HEAD and a fingerprint of tracked and unignored working files. A new commit makes a passing run on its parent stale even when the file contents are identical. Run `verify` again on the new commit to record current evidence. If HEAD or the fingerprint changes during a test, the run records an `invalid` result. Test commands are executable project configuration. They run when `verify` or `ci run` is invoked. Run verification in the checkout and environment you want to attest, with tool dependencies installed.
 
 ## Event integrations
 
@@ -96,6 +133,7 @@ project-trace watch --github owner/repository --workflow project-trace.yml
 
 Use the [GitHub Actions composite action](integrations/github-actions/action.yml) after a full-history checkout and Node 24 setup. When checking pull requests, check out the PR head revision if you intend to pull its evidence against that revision. The action publishes failure evidence using the same artifact contract. [GitHub Actions artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 
-## Example
+## Examples
 
-[Tasklist](examples/tasklist/README.md) contains the finished specs, LikeC4 model, linked task slices and runnable tests. The `tasklist-demo` branch preserves its standalone Git history, including the task trailers and archive commit.
+- **Main walkthrough** — Reproduce a failing pickup test, implement the handoff, archive the change and collect the book as the second reader. [Library pickup, 14 steps in Chinese](examples/library-pickup/README.md)
+- **Quick start** — Run a small task list, add a prerequisite and see how the `ready` result changes. Its `tasklist-demo` branch also preserves the standalone Git history. [Tasklist](examples/tasklist/README.md)

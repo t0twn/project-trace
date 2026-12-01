@@ -1,0 +1,27 @@
+specification {
+  element component
+}
+
+model {
+  cli = component 'Library desk CLI'
+  storage = component 'Circulation record'
+  pickup = component 'Pickup rules'
+
+  cli -> storage 'Loads and saves reservations and the copy status' {
+    metadata {
+      traceId 'cli_to_storage'
+    }
+  }
+  cli -> pickup 'Determines who can collect the returned copy' {
+    metadata {
+      traceId 'cli_to_pickup'
+    }
+  }
+}
+
+views {
+  view index {
+    title 'Library pickup'
+    include *
+  }
+}

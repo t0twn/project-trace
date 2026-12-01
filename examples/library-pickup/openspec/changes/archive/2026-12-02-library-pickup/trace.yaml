@@ -1,0 +1,46 @@
+change: library-pickup
+milestone: MVP
+capabilities:
+  - id: CAP-QUEUE
+    name: Keep readers in reservation order
+    requirements: [REQ-QUEUE]
+    components: [cli, storage]
+    relations: [cli_to_storage]
+    domains: [DOM-QUEUE]
+  - id: CAP-HANDOFF
+    name: Hand the returned copy to the next reader
+    requirements: [REQ-HANDOFF]
+    components: [cli, pickup]
+    relations: [cli_to_pickup]
+    domains: [DOM-ELIGIBLE]
+tasks:
+  - id: TASK-QUEUE
+    capabilities: [CAP-QUEUE]
+    requirements: [REQ-QUEUE]
+    components: [cli, storage]
+    relations: [cli_to_storage]
+    verifies: [SCN-QUEUE]
+    files: [src/library.mjs, src/storage.mjs, src/pickup.mjs]
+  - id: TASK-HANDOFF
+    capabilities: [CAP-HANDOFF]
+    requirements: [REQ-HANDOFF]
+    components: [cli, pickup]
+    relations: [cli_to_pickup]
+    depends_on: [TASK-QUEUE]
+    verifies: [SCN-HANDOFF]
+    files: [src/pickup.mjs]
+tests:
+  - id: TEST-QUEUE
+    name: Keep the first and second reservations in order across CLI invocations
+    kind: integration
+    command: [node, --test, test/reservations.test.mjs]
+    verifies: [SCN-QUEUE]
+    relations: [cli_to_storage]
+    files: [test/reservations.test.mjs, test/helpers.mjs]
+  - id: TEST-HANDOFF
+    name: The second reader can collect the copy after the first cancels
+    kind: e2e
+    command: [node, --test, test/handoff.test.mjs]
+    verifies: [SCN-HANDOFF]
+    relations: [cli_to_pickup]
+    files: [test/handoff.test.mjs, test/helpers.mjs]
