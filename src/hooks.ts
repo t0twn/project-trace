@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { checkStagedSpecDrift, outsideTaskPlan, tasksAtRevision, treeContains } from './drift.ts'
 import { atomicWrite, exists } from './files.ts'
-import { functionalSubject, git, splitPaths } from './git.ts'
+import { functionalSubject, git, head, splitPaths } from './git.ts'
 import type { AgentClient } from './agents.ts'
 import { implementationPaths, loadProject } from './project.ts'
 import type { Project } from './project.ts'
@@ -108,27 +109,42 @@ export async function runGitHook(root: string, event: string, args: string[]) {
     })
     const staged = await stagedProject(root)
     if (!staged) return
+    if (event === 'pre-commit') {
+      checkStagedSpecDrift(root, staged)
+      check(staged)
+      return
+    }
+    const files = splitPaths(git(root, 'diff', '--cached', '--no-renames', '--name-only', '-z'))
+    const subject = (await readFile(resolve(root, args[0]), 'utf8')).trimStart().split('\n')[0]
+    const mergeMessage = resolve(root, git(root, 'rev-parse', '--git-path', 'MERGE_MSG').trimEnd())
+    const merge = resolve(root, args[0]) === mergeMessage ||
+      await exists(resolve(root, git(root, 'rev-parse', '--git-path', 'MERGE_HEAD').trimEnd()))
+    if (merge) checkStagedSpecDrift(root, staged)
     check(staged)
-    if (event === 'commit-msg' && !references.some(ref => ref.kind === 'task')) {
+    const tasks = references.filter(ref => ref.kind === 'task').map(ref => key('task', ref.id))
+    if (!tasks.length && !merge) {
       const paths = implementationPaths(staged)
-      const files = splitPaths(git(root, 'diff', '--cached', '--no-renames', '--name-only', '-z'))
-      const subject = (await readFile(resolve(root, args[0]), 'utf8')).trimStart().split('\n')[0]
-      const mergeMessage = resolve(root, git(root, 'rev-parse', '--git-path', 'MERGE_MSG').trimEnd())
-      const merge = resolve(root, args[0]) === mergeMessage ||
-        await exists(resolve(root, git(root, 'rev-parse', '--git-path', 'MERGE_HEAD').trimEnd()))
-      if (!merge && (functionalSubject(subject) || files.some(file => paths.has(file)))) {
+      if (functionalSubject(subject) || files.some(file => paths.has(file))) {
         throw new Error('Functional commits require a Task trailer naming a tracked task')
       }
     }
     const changes = new Set(references.filter(reference => reference.kind === 'change').map(reference => reference.id))
+    const previous = head(root)
+    const hadTrace = previous && treeContains(root, previous, 'trace.config.yaml')
+    const hasTask = tasksAtRevision(root)
     for (const ref of references) {
       const target = key(ref.kind, ref.id)
-      if (!staged.graph.nodes.has(target)) throw new Error(`Commit references unavailable ${target} in the Git index`)
-      if (ref.kind === 'task' && changes.size > 0 && !staged.graph.out(target, 'part_of').some(owner =>
-        changes.has(staged.graph.nodes.get(owner)!.id))) {
-        throw new Error(`Commit Change trailer does not own ${target}`)
+      const node = staged.graph.nodes.get(target)
+      if (!node) throw new Error(`Commit references unavailable ${target} in the Git index`)
+      if (ref.kind !== 'task') continue
+      const owner = staged.graph.nodes.get(staged.graph.out(target, 'part_of')[0])!
+      if (changes.size > 0 && !changes.has(owner.id)) throw new Error(`Commit Change trailer does not own ${target}`)
+      if (node.archived && hadTrace && !hasTask(previous, `openspec/changes/${owner.id}/tasks.md`, node.id)) {
+        throw new Error(`Commit references archived ${target}. Use an active task for the new work.`)
       }
     }
+    const outside = outsideTaskPlan(staged.graph, tasks, files)
+    if (outside.length) console.error(`warning: Paths outside the declared task plan: ${outside.join(', ')}`)
     return
   }
   if (event === 'post-checkout' && args[2] === '0') return

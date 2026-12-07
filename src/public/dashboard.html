@@ -15,6 +15,7 @@
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <defs>
+      <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M10 9v12"/></symbol>
       <symbol id="i-architecture" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.5"/><path d="M12 8v5M5 17v-4h14v4"/><rect x="2" y="17" width="6" height="5" rx="1.3"/><rect x="16" y="17" width="6" height="5" rx="1.3"/></symbol>
       <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3 6 2 2 4-5m-6 13 2 2 4-5m4-7h8m-8 10h8"/></symbol>
       <symbol id="i-coverage" viewBox="0 0 24 24"><path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Zm0 0v15"/></symbol>
@@ -34,7 +35,8 @@
         <span>Project Trace</span>
       </div>
       <nav aria-label="Project views">
-        <button type="button" data-view="architecture" aria-pressed="true"><svg class="icon"><use href="#i-architecture"/></svg>Architecture</button>
+        <button type="button" data-view="overview" aria-pressed="true"><svg class="icon"><use href="#i-overview"/></svg>Overview</button>
+        <button type="button" data-view="architecture" aria-pressed="false"><svg class="icon"><use href="#i-architecture"/></svg>Architecture</button>
         <button type="button" data-view="tasks" aria-pressed="false"><svg class="icon"><use href="#i-tasks"/></svg>Tasks</button>
         <button type="button" data-view="coverage" aria-pressed="false"><svg class="icon"><use href="#i-coverage"/></svg>Requirements</button>
         <button type="button" data-view="agents" aria-pressed="false"><svg class="icon"><use href="#i-agents"/></svg>Agents</button>
@@ -49,7 +51,7 @@
     <div class="page-heading">
       <div>
         <p class="repository"><svg class="icon" aria-hidden="true"><use href="#i-project"/></svg><span id="project-name">Repository</span></p>
-        <h1 id="page-title">Architecture overview</h1>
+        <h1 id="page-title">Delivery overview</h1>
       </div>
       <label class="scope" for="milestone">Project scope
         <select id="milestone"><option value="">Entire project</option></select>
@@ -60,7 +62,7 @@
       <div id="metrics" class="metrics" aria-label="Progress in the selected scope"></div>
       <div class="content">
         <section id="view" aria-label="Current view"></section>
-        <aside id="detail" class="panel" aria-label="Trace inspector"></aside>
+        <aside id="detail" class="panel" aria-label="Trace inspector" hidden></aside>
       </div>
       <div id="diagnostics"></div>
     </div>

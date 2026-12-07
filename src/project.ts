@@ -22,6 +22,11 @@ export type Project = {
   changes: Map<string, Change>
   activeScenarioOwner: Map<Key, Key>
   architecture?: Awaited<ReturnType<typeof readArchitecture>>
+  forMilestone: (milestone?: string) => Project
+}
+
+export function projectForMilestone(project: Project, milestone?: string) {
+  return project.forMilestone(milestone)
 }
 
 const isSpec = (file: string) => file === 'spec.md'
@@ -130,7 +135,9 @@ function resolveRenames(changes: Change[], canonical: Map<string, Requirement>, 
   }
 }
 
-function addRequirement(graph: Graph, requirement: Requirement, archived: boolean, replace = false) {
+function addRequirement(graph: Graph, requirement: Requirement, {
+  archived = false, replace = false, attachScenarios = true,
+} = {}) {
   function add(kind: 'requirement' | 'scenario', record: Requirement | Requirement['scenarios'][number]) {
     const fields = { source: record.source, description: record.description.trim(), archived }
     const existing = graph.nodes.get(key(kind, record.id))
@@ -144,6 +151,7 @@ function addRequirement(graph: Graph, requirement: Requirement, archived: boolea
   const parent = add('requirement', requirement)
   for (const scenario of requirement.scenarios) {
     const node = add('scenario', scenario)
+    if (!attachScenarios) continue
     const oldParents = graph.out(node.key, 'scenario_of')
     if (oldParents.length && !oldParents.includes(parent.key)) {
       graph.issue(`Scenario ${scenario.id} was already assigned to ${oldParents[0]}`, scenario.source,
@@ -177,14 +185,14 @@ function registerChange(project: Project, change: Change) {
   }
 }
 
-function linkChange(project: Project, change: Change) {
+function linkChange(project: Project, change: Change, outsideProjection: boolean) {
   const { graph } = project
   const owner = key('change', change.id)
   const trace = change.trace
   const checkedLink = (from: Key, type: string, kind: Kind, id: string) => {
     const to = key(kind, id)
     const node = graph.nodes.get(to)
-    if (!node || (node.archived && !change.archived && ['requirement', 'scenario'].includes(kind))) {
+    if (!node || (node.archived && !change.archived && !outsideProjection && ['requirement', 'scenario'].includes(kind))) {
       graph.issue(`${from} references unavailable ${to}`, change.source, change.archived ? 'warning' : 'error')
       return
     }
@@ -243,7 +251,7 @@ function linkChange(project: Project, change: Change) {
     for (const id of test.verifies) {
       const current = graph.nodes.get(key('scenario', id))
       const original = change.requirements.flatMap(requirement => requirement.scenarios).find(scenario => scenario.id === id)
-      const historic = change.archived && current && (current.archived || (original &&
+      const historic = (change.archived || outsideProjection) && current && (current.archived || (original &&
         !sameContent(original, { title: current.title, description: current.description ?? '' })))
       checkedLink(from, historic ? 'verified_historically' : 'verifies', 'scenario', id)
     }
@@ -268,10 +276,10 @@ export function implementationPaths(project: Project) {
     .map(edge => project.graph.nodes.get(edge.to)!.id))
 }
 
-function linkCommits(project: Project) {
-  const { graph, root } = project
+function linkCommits(project: Project, commits: ReturnType<typeof readCommits>) {
+  const { graph } = project
   const kinds = { task: 'implements', change: 'belongs_to', requirement: 'implements' } as const
-  for (const commit of readCommits(root, [...implementationPaths(project)])) {
+  for (const commit of commits) {
     const node = graph.add('commit', commit.id, commit.title)
     const declaredChanges = commit.trailer.change ?? []
     for (const kind of Object.keys(kinds) as (keyof typeof kinds)[]) {
@@ -293,43 +301,10 @@ function linkCommits(project: Project) {
   }
 }
 
-export async function loadProject(root: string, options: { history?: boolean } = {}): Promise<Project> {
-  const graph = new Graph()
-  const config = await readConfig(root)
-  const project: Project = { root, graph, tests: new Map(), changes: new Map(), activeScenarioOwner: new Map() }
-  for (const [id, title] of Object.entries(config.milestones)) {
-    graph.add('milestone', id, title, { source: { path: 'trace.config.yaml' } })
-  }
-  const openspec = join(root, 'openspec')
-  const changeRoot = join(openspec, 'changes')
-  project.architecture = await readArchitecture(root, config, graph).catch(error => {
-    graph.issue((error as Error).message, { path: config.architecture })
-    return undefined
-  })
-  await readNotes(root, join(root, config.glossary), await listFiles(join(root, config.decisions), isMarkdown), graph)
-  const canonical = new Map<string, Requirement>()
-  for (const file of await listFiles(join(openspec, 'specs'), isSpec)) {
-    for (const requirement of (await readSpec(root, file, graph)).requirements) {
-      canonical.set(requirement.id, requirement)
-      addRequirement(graph, requirement, false)
-    }
-  }
-  const changes: Change[] = []
-  for (const [folder, archived] of [[changeRoot, false], [join(changeRoot, 'archive'), true]] as const) {
-    for (const item of await entries(folder)) {
-      if (!item.isDirectory() || item.name === 'archive' || item.name.startsWith('.')) continue
-      const path = join(folder, item.name)
-      const id = archived ? item.name.replace(/^\d{4}-\d{2}-\d{2}-/, '') : item.name
-      if (!changeId.safeParse(id).success) {
-        graph.issue(`Invalid OpenSpec change directory ${item.name}`, { path: portablePath(root, path) })
-        continue
-      }
-      changes.push(await loadChange(root, path, id, archived, graph))
-    }
-  }
-  resolveRenames(changes, canonical, graph)
+function applyActiveChanges(project: Project, canonical: Map<string, Requirement>, changes: Change[]) {
+  const { graph } = project
   const activeRequirements = new Map<string, Source>()
-  for (const change of changes.filter(change => !change.archived)) {
+  for (const change of changes) {
     for (const requirement of change.requirements) {
       if (activeRequirements.has(requirement.id)) {
         graph.issue(`Concurrent change for ${requirement.id}, also at ${activeRequirements.get(requirement.id)!.path}`, requirement.source)
@@ -347,33 +322,121 @@ export async function loadProject(root: string, options: { history?: boolean } =
           if (removed || !current.has(scenario)) graph.nodes.get(scenario)!.archived = true
         }
       }
-      if (!syncedAdd) addRequirement(graph, requirement, removed, replacing || (!!sameFile && requirement.operation === 'RENAMED'))
+      if (!syncedAdd) addRequirement(graph, requirement, {
+        archived: removed,
+        replace: replacing || (!!sameFile && requirement.operation === 'RENAMED'),
+      })
       for (const scenario of requirement.scenarios) {
         project.activeScenarioOwner.set(key('scenario', scenario.id), key('change', change.id))
       }
     }
   }
-  for (const change of changes.filter(change => change.archived)) {
-    for (const requirement of change.requirements) addRequirement(graph, requirement, true)
+}
+
+function copyGraph(base: Graph) {
+  const graph = new Graph()
+  for (const node of base.nodes.values()) graph.nodes.set(node.key, { ...node })
+  for (const edge of base.edges) graph.link(edge.from, edge.type, edge.to)
+  graph.issues.push(...base.issues)
+  return graph
+}
+
+export async function loadProject(root: string, options: { history?: boolean } = {}): Promise<Project> {
+  const base = new Graph()
+  const config = await readConfig(root)
+  for (const [id, milestone] of Object.entries(config.milestones)) {
+    const title = typeof milestone === 'string' ? milestone : milestone.title
+    base.add('milestone', id, title, { source: { path: 'trace.config.yaml' } })
   }
-  for (const change of changes) {
-    if (project.changes.has(change.id)) {
-      graph.issue(`Duplicate change ${change.id}; retain unique change slugs across archives`, change.source)
-      continue
+  const openspec = join(root, 'openspec')
+  const changeRoot = join(openspec, 'changes')
+  const architecture = await readArchitecture(root, config, base).catch(error => {
+    base.issue((error as Error).message, { path: config.architecture })
+    return undefined
+  })
+  await readNotes(root, join(root, config.glossary), await listFiles(join(root, config.decisions), isMarkdown), base)
+  const canonical = new Map<string, Requirement>()
+  for (const file of await listFiles(join(openspec, 'specs'), isSpec)) {
+    for (const requirement of (await readSpec(root, file, base)).requirements) {
+      canonical.set(requirement.id, requirement)
+      addRequirement(base, requirement)
     }
-    project.changes.set(change.id, change)
-    registerChange(project, change)
   }
-  for (const change of project.changes.values()) linkChange(project, change)
-  if (options.history !== false) linkCommits(project)
+  const changes: Change[] = []
+  for (const [folder, archived] of [[changeRoot, false], [join(changeRoot, 'archive'), true]] as const) {
+    for (const item of await entries(folder)) {
+      if (!item.isDirectory() || item.name === 'archive' || item.name.startsWith('.')) continue
+      const path = join(folder, item.name)
+      const id = archived ? item.name.replace(/^\d{4}-\d{2}-\d{2}-/, '') : item.name
+      if (!changeId.safeParse(id).success) {
+        base.issue(`Invalid OpenSpec change directory ${item.name}`, { path: portablePath(root, path) })
+        continue
+      }
+      changes.push(await loadChange(root, path, id, archived, base))
+    }
+  }
+  resolveRenames(changes, canonical, base)
+  const active = changes.filter(change => !change.archived)
+  const archived = changes.filter(change => change.archived)
+  const projections = new Map<string, Project>()
+  const missingFiles = new Map<string, Source | undefined>()
+
+  function assemble(excludedDrafts = new Set<Change>()) {
+    const graph = copyGraph(base)
+    const scoped: Project = { root, graph, architecture, forMilestone,
+      tests: new Map(), changes: new Map(), activeScenarioOwner: new Map() }
+    applyActiveChanges(scoped, canonical, active.filter(change => !excludedDrafts.has(change)))
+    for (const change of archived) {
+      for (const requirement of change.requirements) addRequirement(graph, requirement, { archived: true })
+    }
+    for (const change of excludedDrafts) {
+      // Keep draft IDs for dependency context while preserving the selected milestone's scenarios.
+      for (const requirement of change.requirements) addRequirement(graph, requirement, {
+        archived: true, attachScenarios: false,
+      })
+    }
+    for (const change of changes) {
+      if (scoped.changes.has(change.id)) {
+        graph.issue(`Duplicate change ${change.id}; retain unique change slugs across archives`, change.source)
+        continue
+      }
+      scoped.changes.set(change.id, change)
+      registerChange(scoped, change)
+    }
+    for (const change of scoped.changes.values()) linkChange(scoped, change, excludedDrafts.has(change))
+    return scoped
+  }
+
+  function forMilestone(milestone?: string) {
+    if (!milestone) return project
+    if (!base.nodes.has(key('milestone', milestone))) throw new Error(`Unknown milestone ${milestone}`)
+    const cached = projections.get(milestone)
+    if (cached) return cached
+    const excludedDrafts = new Set(active.filter(change => change.requirements.length && change.trace?.milestone !== milestone))
+    if (!excludedDrafts.size) return project
+    const scoped = assemble(excludedDrafts)
+    addContext(scoped)
+    projections.set(milestone, scoped)
+    return scoped
+  }
+
+  function addContext(scoped: Project) {
+    linkCommits(scoped, commits)
+    for (const [path, source] of missingFiles) scoped.graph.issue(`Planned file is missing: ${path}`, source, 'warning')
+    scoped.graph.validateDependencies()
+  }
+
+  const project = assemble()
+  const { graph } = project
+  const commits = options.history === false ? [] : readCommits(root, [...implementationPaths(project)])
   for (const file of graph.of('file')) {
-    const declaredBy = graph.in(file.key).filter(from => !graph.nodes.get(from)?.archived && !from.startsWith('commit:'))
-    if (!declaredBy.length) continue
+    const declaredBy = graph.in(file.key).find(from => !graph.nodes.get(from)?.archived)
+    if (!declaredBy) continue
     const path = join(root, file.id)
     let present = false
     try { present = (await stat(path)).isFile() } catch (error) { if (!isMissing(error)) throw error }
-    if (!present) graph.issue(`Planned file is missing: ${file.id}`, graph.nodes.get(declaredBy[0])?.source, 'warning')
+    if (!present) missingFiles.set(file.id, graph.nodes.get(declaredBy)?.source)
   }
-  graph.validateDependencies()
+  addContext(project)
   return project
 }

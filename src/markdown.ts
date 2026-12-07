@@ -33,8 +33,10 @@ export type Requirement = SpecNode & { operation: string; scenarios: SpecNode[] 
 export type RequirementRename = { from: string; to: string; source: Source }
 
 export async function readSpec(root: string, file: string, graph: Graph, archived = false) {
-  const path = portablePath(root, file)
-  const original = await readFile(file, 'utf8')
+  return parseSpec(portablePath(root, file), await readFile(file, 'utf8'), graph, archived)
+}
+
+export function parseSpec(path: string, original: string, graph: Graph, archived = false) {
   const { children } = parse(original)
   const requirements: Requirement[] = []
   const renames: RequirementRename[] = []
@@ -114,8 +116,10 @@ export async function readSpec(root: string, file: string, graph: Graph, archive
 }
 
 export async function readTasks(root: string, file: string, graph: Graph) {
-  const path = portablePath(root, file)
-  const content = await readFile(file, 'utf8')
+  return parseTasks(portablePath(root, file), await readFile(file, 'utf8'), graph)
+}
+
+export function parseTasks(path: string, content: string, graph: Graph) {
   const { children } = parse(content)
   const tasks: Array<{ id: string; title: string; completed: boolean; source: Source }> = []
   const originalLines = content.split(/\r?\n/)

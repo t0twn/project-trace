@@ -282,8 +282,18 @@ test('functional changes require a task in Git hooks and in CI across the submit
   pt(root, ['ci', 'run', '--milestone', 'MVP', '--base', unlinked])
   pt(root, ['ci', 'gate', '--milestone', 'MVP', '--require-ci', '--base', unlinked])
   git(root, 'switch', '-c', 'planner-slice')
+  const followup = 'openspec/changes/update-planner'
+  await mkdir(join(root, followup), { recursive: true })
+  await writeFile(join(root, followup, 'tasks.md'), '- [x] TASK-UPDATE Update the planner\n')
+  await writeFile(join(root, followup, 'trace.yaml'), `change: update-planner
+milestone: MVP
+tasks:
+  - id: TASK-UPDATE
+    files: [src/planner.mjs]
+`)
   await writeFile(join(root, 'src/planner.mjs'), (await readFile(join(root, 'src/planner.mjs'), 'utf8')) + '// traced change\n')
-  git(root, 'commit', '-am', 'feat: update planner', '-m', 'Task: TASK-READY')
+  git(root, 'add', followup, 'src/planner.mjs')
+  git(root, 'commit', '-m', 'feat: update planner', '-m', 'Task: TASK-UPDATE')
   git(root, 'switch', 'main')
   git(root, 'merge', '--no-ff', '--no-edit', 'planner-slice')
   pt(root, ['ci', 'run', '--milestone', 'MVP'])
@@ -304,12 +314,12 @@ test('native views support the repository root and reuse architecture generation
   const config = join(root, 'trace.config.yaml')
   await writeFile(config, (await readFile(config, 'utf8')).replace('docs/architecture', '.'))
   git(root, 'add', '.')
-  git(root, 'commit', '-m', 'test: use root architecture', '-m', 'Task: TASK-ADD')
+  git(root, 'commit', '-m', 'test: use root architecture')
   pt(root, ['validate', '--strict'])
   const initial = data(root, ['likec4'])
   await writeFile(join(root, 'src/another.mjs'), 'export const ready = false\n')
   assert.equal(data(root, ['likec4']).workspace, initial.workspace)
-  git(root, 'commit', '-am', 'test: update example code', '-m', 'Task: TASK-ADD')
+  git(root, 'commit', '-am', 'test: update unrelated example code')
   pt(root, ['ci', 'run', '--milestone', 'MVP'])
   pt(root, ['ci', 'gate', '--milestone', 'MVP', '--require-ci'])
   const generated = data(root, ['likec4'])

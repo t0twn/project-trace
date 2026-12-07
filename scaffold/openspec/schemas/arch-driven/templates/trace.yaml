@@ -1,6 +1,9 @@
 # Replace the example IDs and command with this change's real identifiers.
 change: change-slug
 milestone: MVP
+# Use only when the existing scenarios already cover the proposed wording or a behavior is being retired.
+# acceptance_rationale:
+#   REQ-EXAMPLE: Explain why existing scenarios still cover the change.
 capabilities:
   - id: CAP-EXAMPLE
     name: Example capability

@@ -28,6 +28,7 @@ export const evidenceSchema = z.strictObject({
   commit: z.string().regex(/^[a-f0-9]{40,64}$/).nullable(),
   result: z.enum(['passed', 'failed', 'invalid']),
   reason: z.string().optional(),
+  output_tail: z.string().max(8192).optional(),
   ci: provenanceSchema.optional(),
 })
 const agentSchema = z.object({
@@ -54,13 +55,18 @@ export function matches(run: Snapshot, reference: Snapshot) {
   return run.fingerprint === reference.fingerprint && run.commit === reference.commit
 }
 
-export async function verificationEvidence(project: Project, current: Snapshot, ciOnly = false) {
-  const latest = new Map<Key, Evidence>()
+async function* evidenceRecords(project: Project) {
   for (const file of await listFiles(state(project.root, 'evidence'), name => name.endsWith('.json'))) {
     const evidence = evidenceSchema.parse(JSON.parse(await readFile(file, 'utf8')))
-    if (ciOnly && !evidence.ci) continue
     const test = key('test', evidence.test)
-    if (!project.tests.has(test)) continue
+    if (project.tests.has(test)) yield { test, evidence }
+  }
+}
+
+export async function verificationEvidence(project: Project, current: Snapshot, ciOnly = false) {
+  const latest = new Map<Key, Evidence>()
+  for await (const { test, evidence } of evidenceRecords(project)) {
+    if (ciOnly && !evidence.ci) continue
     const previous = latest.get(test)
     if (!previous || (matches(evidence, current) && !matches(previous, current)) ||
       (matches(evidence, current) === matches(previous, current) && evidence.started_at >= previous.started_at)) {
@@ -70,15 +76,37 @@ export async function verificationEvidence(project: Project, current: Snapshot, 
   return latest
 }
 
+export async function recentEvidence(project: Project, current: Snapshot, visibleTests: Set<Key>) {
+  const history = new Map<Key, Array<Evidence & { current: boolean }>>()
+  for await (const { test, evidence } of evidenceRecords(project)) {
+    if (!visibleTests.has(test)) continue
+    const runs = history.get(test) ?? []
+    runs.push({ ...evidence, current: matches(evidence, current) })
+    runs.sort((a, b) => b.started_at.localeCompare(a.started_at))
+    runs.length = Math.min(runs.length, 6)
+    history.set(test, runs)
+  }
+  return Object.fromEntries(history)
+}
+
 function runTest(root: string, test: TestDefinition) {
-  return new Promise<{ passed: boolean; reason?: string }>(resolve => {
+  return new Promise<{ passed: boolean; reason?: string; output?: string }>(resolve => {
     const [command, ...args] = test.command
     const env = { ...process.env }
     // A nested Node test runner must start its own run instead of inheriting its parent's slot.
     delete env.NODE_TEST_CONTEXT
     const child = spawn(command, args, {
-      cwd: root, env, stdio: ['ignore', process.stderr, process.stderr], windowsHide: true,
+      cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     })
+    const outputLimit = 8192
+    let tail = Buffer.alloc(0)
+    const record = (chunk: Buffer) => {
+      tail = Buffer.concat([tail, chunk.subarray(-outputLimit)]).subarray(-outputLimit)
+    }
+    child.stdout.on('data', record)
+    child.stderr.on('data', record)
+    child.stdout.pipe(process.stderr, { end: false })
+    child.stderr.pipe(process.stderr, { end: false })
     let timedOut = false
     const timeout = setTimeout(() => {
       timedOut = true
@@ -90,9 +118,10 @@ function runTest(root: string, test: TestDefinition) {
     })
     child.once('close', (code, signal) => {
       clearTimeout(timeout)
-      if (timedOut) resolve({ passed: false, reason: `Timed out after ${test.timeout_seconds}s` })
+      const output = tail.toString('utf8').trim() || undefined
+      if (timedOut) resolve({ passed: false, reason: `Timed out after ${test.timeout_seconds}s`, output })
       else if (code === 0) resolve({ passed: true })
-      else resolve({ passed: false, reason: signal ? `Terminated by ${signal}` : `Exit status ${code}` })
+      else resolve({ passed: false, reason: signal ? `Terminated by ${signal}` : `Exit status ${code}`, output })
     })
   })
 }
@@ -119,6 +148,7 @@ export async function verify(project: Project, definitions: TestDefinition[], ex
       ...before,
       result: changed ? 'invalid' : result.passed ? 'passed' : 'failed',
       reason: changed ? 'The Git revision or working tree changed during verification' : result.reason,
+      output_tail: ci ? undefined : result.output,
       ci,
     }
     await saveEvidence(project.root, evidence)

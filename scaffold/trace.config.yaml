@@ -1,5 +1,9 @@
 version: 1
 architecture: docs/architecture
 milestones:
-  MVP: Minimum viable product
+  MVP:
+    title: Minimum viable product
+    # goal: Describe what a user should be able to do in this milestone.
+    # out_of_scope:
+    #   - Describe a request deferred to a later milestone.
   TARGET: Target architecture

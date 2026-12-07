@@ -1,0 +1,39 @@
+specification {
+  element component
+}
+
+model {
+  cli = component 'Project Trace CLI'
+  delivery = component 'Goals and milestone decisions'
+  reports = component 'Trace graph and reports'
+  specificationChecks = component 'Specification changes'
+  dashboard = component 'Delivery dashboard'
+
+  cli -> delivery 'Reads the milestone and records explicit decisions' {
+    metadata {
+      traceId 'cli_reads_delivery'
+    }
+  }
+  cli -> reports 'Selects milestone behavior and executable tests' {
+    metadata {
+      traceId 'cli_selects_milestone'
+    }
+  }
+  cli -> specificationChecks 'Checks published behavior against OpenSpec changes' {
+    metadata {
+      traceId 'cli_checks_specification'
+    }
+  }
+  dashboard -> reports 'Displays the selected milestone and current verification evidence' {
+    metadata {
+      traceId 'dashboard_reads_reports'
+    }
+  }
+}
+
+views {
+  view index {
+    title 'Project Trace delivery workflow'
+    include *
+  }
+}

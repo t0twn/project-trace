@@ -1,4 +1,8 @@
 version: 1
 architecture: docs/architecture
 milestones:
-  MVP: Reservation and pickup for one library copy
+  MVP:
+    title: 图书馆预约取书
+    goal: 图书归还后，只有排在第一位的读者能取书。甲取消后，乙可以立即取书，无需重新预约。
+    out_of_scope:
+      - 多册图书、通知和预约过期

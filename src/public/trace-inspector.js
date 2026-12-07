@@ -1,5 +1,5 @@
 // The inspector follows the same directed links and computed progress as the CLI.
-function renderTraceInspector({ detail, report, selection, onSelect, onBack, canGoBack }) {
+function renderTraceInspector({ detail, report, selection, onSelect, onBack, canGoBack, onClose }) {
   const nodes = new Map((report?.nodes ?? []).map(node => [node.key, node]))
   const node = nodes.get(selection)
   function el(tag, className, text) {
@@ -12,6 +12,7 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
     inspector: ['M4 5h16v14H4z', 'M14 5v14'],
     back: ['m13 6-6 6 6 6', 'M7 12h13'],
     next: ['m9 7 5 5-5 5'],
+    close: ['m6 6 12 12M18 6 6 18'],
     file: ['M6 3h8l4 4v14H6z', 'M14 3v5h4', 'M9 12h6m-6 4h5'],
   }
   function icon(name) {
@@ -35,13 +36,24 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
   const label = el('div', 'ti-panel-label')
   label.append(icon('inspector'), el('span', '', 'Trace inspector'))
   bar.append(label)
+  const actions = el('div', 'ti-actions')
   if (canGoBack && onBack) {
     const back = el('button', 'ti-back')
     back.type = 'button'
     back.append(icon('back'), el('span', '', 'Back'))
     back.addEventListener('click', onBack)
-    bar.append(back)
+    actions.append(back)
   }
+  if (onClose) {
+    const close = el('button', 'ti-back')
+    close.type = 'button'
+    close.title = 'Close inspector'
+    close.setAttribute('aria-label', close.title)
+    close.append(icon('close'))
+    close.addEventListener('click', onClose)
+    actions.append(close)
+  }
+  bar.append(actions)
   panel.append(bar)
   if (!node) {
     panel.append(el('p', 'ti-empty', 'Select a component, interaction or trace item to inspect its evidence.'))
@@ -81,7 +93,9 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
   const requirements = unique([...across(tasks, 'out', ['implements'], 'requirement'),
     ...across(capabilities, 'out', ['satisfies'], 'requirement'), ...across(scenarios, 'out', ['scenario_of'], 'requirement')])
   const commits = across(tasks, 'in', ['implements'], 'commit')
-  const files = unique([...across(tasks, 'out', ['touches'], 'file'), ...across(tests, 'out', ['defined_in'], 'file')])
+  const plannedFiles = across(tasks, 'out', ['touches'], 'file')
+  const changedFiles = across(node.kind === 'commit' ? root : commits, 'out', ['touches'], 'file')
+  const testFiles = across(tests, 'out', ['defined_in'], 'file')
   const decisions = across([...tasks, ...capabilities], 'out', ['guided_by'], 'decision')
   const changes = unique([...own('change'), ...across(unique([node.key, ...tasks, ...tests, ...capabilities]), 'out', ['part_of', 'belongs_to'], 'change')])
   const architectureItem = node.kind === 'component' || node.kind === 'relation'
@@ -106,6 +120,16 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
       const target = new URL(url)
       if (target.protocol === 'https:' && !target.username && !target.password) return target.href
     } catch { /* The CI run identity can still be displayed. */ }
+  }
+  function runTime(value) {
+    const time = el('time', '', value.replace('T', ' ').replace(/(?:\.\d+)?Z$/, ' UTC'))
+    time.dateTime = value
+    return time
+  }
+  function runOutput(run) {
+    const output = el('details', 'ti-output')
+    output.append(el('summary', '', 'Recent test output'), el('pre', '', run.output_tail))
+    return output
   }
   const heading = el('div', 'ti-heading')
   const title = el('h2', 'ti-title', node.title)
@@ -199,11 +223,16 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
     if (run) {
       const lines = el('dl', 'ti-fields')
       const fields = [['Run result', display(run.result)], ['Revision', run.commit?.slice(0, 12) ?? 'Uncommitted'],
-        ['Finished', run.finished_at], ['Duration', run.duration_ms + ' ms']]
-      for (const [label, value] of fields) lines.append(el('dt', '', label), el('dd', '', value))
+        ['Finished', runTime(run.finished_at)], ['Duration', run.duration_ms + ' ms']]
+      for (const [label, value] of fields) {
+        const field = el('dd')
+        field.append(value)
+        lines.append(el('dt', '', label), field)
+      }
       section.append(lines)
       if (node.verification === 'stale') section.append(el('p', 'ti-note', 'This run belongs to an earlier revision or working tree.'))
       if (run.reason) section.append(el('p', 'ti-note', run.reason))
+      if (run.output_tail) section.append(runOutput(run))
       if (run.ci) {
         const href = safeCI(run.ci.url)
         const provenance = el(href ? 'a' : 'p', 'ti-run', [run.ci.provider, run.ci.run, run.ci.attempt && 'attempt ' + run.ci.attempt].filter(Boolean).join(' · '))
@@ -216,6 +245,28 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
       }
     } else section.append(el('p', 'ti-note', 'No verification run recorded.'))
     panel.append(section)
+    const history = report.evidenceHistory?.[node.key] || []
+    if (history.length > 1) {
+      const timeline = el('div', 'ti-section')
+      timeline.append(el('h3', 'ti-subhead', 'Recent test runs'))
+      const runs = el('ol', 'ti-history')
+      for (const entry of history) {
+        const item = el('li')
+        const line = el('div', 'ti-meta')
+        const revision = el('code', '', entry.commit?.slice(0, 12) ?? 'Uncommitted')
+        revision.title = entry.commit || 'No committed revision'
+        line.append(chip(entry.result), revision, runTime(entry.finished_at))
+        item.append(line)
+        const context = entry.current ? 'Current checkout'
+          : entry.commit === report.snapshot.commit ? 'Same revision, different files' : 'Different revision'
+        item.append(el('p', 'ti-note', context))
+        if (entry.reason) item.append(el('p', 'ti-note', entry.reason))
+        if (entry.output_tail && entry.started_at !== node.evidence?.started_at) item.append(runOutput(entry))
+        runs.append(item)
+      }
+      timeline.append(runs)
+      panel.append(timeline)
+    }
   } else if (['component', 'relation', 'task', 'scenario', 'requirement', 'capability'].includes(node.kind)) {
     if (tests.length) {
       const priority = ['failed', 'invalid', 'stale', 'missing', 'passed']
@@ -232,7 +283,9 @@ function renderTraceInspector({ detail, report, selection, onSelect, onBack, can
   group('Requirements', requirements)
   group('Task commits', commits)
   group('Interactions', across(root, 'in', ['source', 'target'], 'relation'))
-  group('Implementation & test files', files)
+  group('Planned implementation files', plannedFiles)
+  group('Files changed in linked commits', changedFiles)
+  group('Declared test files', testFiles)
   group('Decisions', decisions)
   const taskIds = new Set(tasks.map(key => nodes.get(key).id))
   const sessions = (report.sessions ?? []).filter(session => taskIds.has(session.task))

@@ -35,6 +35,7 @@
 }
 .ti-panel-label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
 .ti-panel-label svg { color: var(--ti-accent); }
+.ti-actions { display: flex; align-items: center; gap: 4px; }
 .ti-panel button.ti-back {
   display: inline-flex; align-items: center; gap: 3px;
   padding: 4px 6px; border: 0; border-radius: 4px; background: transparent;
@@ -113,3 +114,11 @@
 .ti-empty { padding: 18px 17px; }
 .ti-run { display: block; color: var(--ti-accent); margin-top: 8px; }
 .ti-agent { display: grid; gap: 1px; padding: 5px 0; }
+.ti-history { margin: 0; padding: 0; list-style: none; }
+.ti-history li { padding: 7px 0; }
+.ti-history li + li { border-top: 1px solid var(--ti-line); }
+.ti-history time { color: var(--ti-muted); font-size: 11px; }
+.ti-history .ti-note { margin-top: 3px; }
+.ti-output { margin-top: 6px; font-size: 11px; }
+.ti-output summary { color: var(--ti-accent); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.ti-output pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; padding: 8px; background: #f2f6f6; border-radius: 5px; }

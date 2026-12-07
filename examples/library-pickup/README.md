@@ -6,6 +6,8 @@
 
 **作为用户，你只需提需求（01）、确认场景（03）、看演示或试用（13）、决定是否验收（14）。** 可以直接对 Agent 说：“我们先确认取书规则。确认后，请你完成实现、测试、提交和归档，在交付版本上分别以甲、乙的身份演示给我看。”下面的开发命令由 Agent 执行。如果只想试用成品，在终端进入 `examples/library-pickup`，直接做第 13 步。
 
+如果想先看交付页面，在 Project Trace 根目录执行 `npm run demo` 并打开终端打印的本地链接。选择 **MVP** 查看已验收的取书规则、完成项和测试记录。选择 **NEXT** 查看要求再次确认的草案及待补验证。
+
 ## 演练准备
 
 从 Project Trace 仓库根目录开始，使用 Git 和 Node.js 24+。首次使用先运行 `npm ci`、`npm run build`。以下命令在同一终端按顺序运行，用独立临时 Git 仓库保存本次的提交和证据。仓库内的示例是完成版。第 05 步会在临时副本里建立一个“取消只释放资格”的起点，以便看见顺延测试怎样先失败、修复后再通过。
@@ -87,6 +89,9 @@ pt verify --test TEST-QUEUE
 sed '/TASK-HANDOFF/s/\[x\]/[ ]/' "$materials/tasks.md" > "$change/tasks.md"
 git add -- GLOSSARY.md trace.config.yaml docs/architecture/model.c4 "$change" src/ test/
 pt commit -m "feat: keep reservations in booking order" --task TASK-QUEUE
+pt milestone approve MVP --by "演练读者"
+git add -- trace.config.yaml
+git commit -m "docs: record the library reader’s goal approval"
 ```
 
 ## 06 · Agent 从读者入口编写测试
@@ -210,6 +215,15 @@ desk eligible        # null，书已取走
 用第 12 步的提交号替换 `<版本号>`。如果实际办理结果与第 03 步一致，可以这样验收。
 
 > “我验了 `<版本号>`。还书后乙不能抢先取。甲取消后只轮到乙，甲被拒，乙成功取走，最后没人有资格。我接受这个版本。”
+
+用户确认验收后，Agent 记录这次决定。提交验收记录后，Overview 会保留验收时的版本、规则和测试结果。
+
+```sh
+pt milestone accept MVP --by "演练读者"
+git add -- trace.config.yaml
+git commit -m "docs: record the library pickup acceptance"
+pt serve
+```
 
 如果发现偏差，保留触发它的操作和实际输出。
 

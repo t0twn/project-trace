@@ -1,0 +1,10 @@
+version: 1
+architecture: docs/architecture
+milestones:
+  MVP:
+    title: Trace Agent delivery from intent to acceptance
+    goal: Keep the agreed project goal visible across Agent sessions and trace each delivered behavior to its implementation and verification while allowing new proposals.
+    out_of_scope:
+      - Hosted reporting across multiple repositories
+      - Backfilling approvals or task links for earlier commits
+    decisions: []

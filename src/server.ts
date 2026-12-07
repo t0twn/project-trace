@@ -5,6 +5,8 @@ import type { DiagramEdge, LayoutedView } from 'likec4/core/types'
 import { loadProject } from './project.ts'
 import { milestoneScope, reportContext } from './report.ts'
 import { nativeViews } from './native-views.ts'
+import { delivery } from './delivery.ts'
+import { recentEvidence } from './evidence.ts'
 
 type DashboardDiagram = Omit<LayoutedView, 'edges'> & { edges: Array<DiagramEdge & { traceRelations: string[] }> }
 
@@ -16,6 +18,10 @@ export async function dashboardReport(root: string, milestone?: string) {
   const scopes = milestones.map(({ id }) => ({ id, keys: milestoneScope(project, id) }))
   const nodes = report.nodes.map(node => ({ ...node, milestones: node.kind === 'component' || node.kind === 'relation'
     ? scopes.filter(scope => scope.keys.has(node.key)).map(scope => scope.id) : undefined }))
+  const [overview, evidenceHistory] = await Promise.all([
+    delivery(project, readScope, milestone),
+    recentEvidence(project, report.snapshot, new Set(nodes.filter(node => node.kind === 'test').map(node => node.key))),
+  ])
   const architectureViews: Record<'structure' | 'progress', DashboardDiagram | null> = { structure: null, progress: null }
   let architectureError: string | undefined
   if (project.architecture && !report.issues.some(issue => issue.severity === 'error')) {
@@ -33,7 +39,7 @@ export async function dashboardReport(root: string, milestone?: string) {
   } else {
     architectureError = report.issues.find(issue => issue.severity === 'error')?.message
   }
-  return { ...report, nodes, projectName: basename(root), milestones, architectureViews,
+  return { ...report, nodes, projectName: basename(root), milestones, delivery: overview, evidenceHistory, architectureViews,
     architecture: architectureViews.progress, architectureError }
 }
 

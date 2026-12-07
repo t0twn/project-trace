@@ -19,6 +19,7 @@
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "demo": "node scripts/demo.mjs",
     "prepack": "node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/copy-assets.mjs"
   },
   "dependencies": {

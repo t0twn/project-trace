@@ -9,11 +9,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Validate Project Trace's own specifications
+        env:
+          TRACE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -n "$TRACE_BASE" ]]; then
+            node src/cli.ts validate --strict --base "$TRACE_BASE"
+          else
+            node src/cli.ts validate --strict
+          fi
       - run: npm test
       - run: npm pack --dry-run

@@ -3,13 +3,16 @@ const view = $('#view')
 const detail = $('#detail')
 const summary = $('#summary')
 const milestone = $('#milestone')
-const titles = { architecture: 'Architecture overview', tasks: 'Development tasks', coverage: 'Requirement coverage', agents: 'Agent activity' }
+const titles = { overview: 'Delivery overview', architecture: 'Architecture overview', tasks: 'Development tasks',
+  coverage: 'Requirement coverage', agents: 'Agent activity' }
 const stateNames = { planned: 'Planned', 'in-progress': 'In progress', implemented: 'Implemented', verified: 'Verified', blocked: 'Blocked', failed: 'Failed' }
+const testNames = { passed: 'Passed', failed: 'Failed', stale: 'Out of date', missing: 'No run', invalid: 'Invalid' }
 let report
 let nodes = new Map()
 let selection
 let trail = []
-let tab = 'architecture'
+let inspectorTrigger
+let tab = 'overview'
 let projection = 'progress'
 let diagram
 let requestNumber = 0
@@ -40,7 +43,16 @@ const endpoints = node => [linked(node.key, 'source'), linked(node.key, 'target'
 const countLabel = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's')
 
 function showInspector() {
+  detail.hidden = tab === 'overview' && !selection
+  if (detail.hidden) return
   renderTraceInspector({ detail, report, selection, onSelect: selectNode, canGoBack: trail.length > 0,
+    onClose: tab === 'overview' ? () => {
+      selection = undefined
+      trail = []
+      updateSelection()
+      inspectorTrigger?.focus()
+      inspectorTrigger = undefined
+    } : undefined,
     onBack: () => {
       selection = trail.pop()
       updateSelection()
@@ -56,15 +68,16 @@ function focusInspector() {
   if (window.matchMedia('(max-width: 780px)').matches) detail.scrollIntoView({ block: 'start' })
 }
 
-function selectNode(key) {
+function selectNode(key, trigger) {
   if (!nodes.has(key)) return
   const withinInspector = detail.contains(document.activeElement)
+  if (tab === 'overview' && trigger) inspectorTrigger = trigger
   if (key !== selection) {
     if (selection) trail.push(selection)
     selection = key
     updateSelection()
   }
-  if (withinInspector || window.matchMedia('(max-width: 780px)').matches) focusInspector()
+  if (tab === 'overview' || withinInspector || window.matchMedia('(max-width: 780px)').matches) focusInspector()
 }
 
 function updateSelection() {
@@ -77,6 +90,7 @@ function updateSelection() {
 }
 
 function defaultSelection() {
+  if (tab === 'overview') return undefined
   if (tab === 'architecture') {
     const interactions = ofKind('relation')
     return (interactions.find(node => node.tests?.length) || ofKind('component')[0] || interactions[0])?.key
@@ -131,8 +145,9 @@ function panel(title, count, subtitle) {
 }
 
 function status(node) {
-  const badge = element('span', stateNames[node.state] || node.state, 'status')
-  badge.dataset.state = node.state
+  const state = node.verification || node.state
+  const badge = element('span', testNames[node.verification] || stateNames[state] || state, 'status')
+  badge.dataset.state = state
   return badge
 }
 
@@ -140,13 +155,14 @@ function entityButton(node, subtitle, mono = false) {
   const button = element('button', null, 'entity-row')
   button.type = 'button'
   button.dataset.entity = node.key
+  button.setAttribute('aria-controls', 'detail')
   button.setAttribute('aria-pressed', String(selection === node.key))
   const label = element('span', null, 'row-label')
   label.append(element('strong', node.title))
   if (subtitle) label.append(element('small', subtitle, mono ? 'mono' : ''))
   button.append(label)
-  if (node.state) button.append(status(node))
-  button.addEventListener('click', () => selectNode(node.key))
+  if (node.state || node.verification) button.append(status(node))
+  button.addEventListener('click', () => selectNode(node.key, button))
   return button
 }
 
@@ -169,8 +185,280 @@ function entityLink(key) {
   const button = element('button', node.title, 'detail-link')
   button.type = 'button'
   button.title = node.id
-  button.addEventListener('click', () => selectNode(key))
+  button.setAttribute('aria-controls', 'detail')
+  button.addEventListener('click', () => selectNode(key, button))
   return button
+}
+
+function dated(value) {
+  const time = element('time', value.replace('T', ' ').replace(/(?:\.\d+)?Z$/, ' UTC'))
+  time.dateTime = value
+  return time
+}
+
+function deliveryDecision(label, record, fallback) {
+  const decision = element('div', null, 'delivery-decision')
+  decision.append(element('h3', label))
+  if (!record) {
+    decision.append(element('p', fallback, 'delivery-note'))
+    return decision
+  }
+  const revision = element('code', record.commit.slice(0, 12), 'delivery-revision')
+  revision.title = record.commit
+  const meta = element('p', null, 'delivery-meta')
+  meta.append(revision, element('span', record.by))
+  if (record.at) meta.append(dated(record.at))
+  decision.append(meta)
+  return decision
+}
+
+function deliveryCriteria(scenario) {
+  const criteria = element('div', null, 'delivery-criteria')
+  criteria.append(element('span', scenario.title))
+  if (scenario.description) {
+    const steps = scenario.description.trim().split(/\r?\n/).map(line =>
+      /^\s*[-*+]\s+\*\*(Given|When|Then|And|But)\*\*\s+(.+)$/i.exec(line))
+    if (steps.every(Boolean)) {
+      const list = element('ul', null, 'delivery-steps')
+      for (const [, keyword, value] of steps) {
+        const step = element('li')
+        step.append(element('strong', keyword.toUpperCase()), ' ' + value)
+        list.append(step)
+      }
+      criteria.append(list)
+    } else criteria.append(element('p', scenario.description))
+  }
+  return criteria
+}
+
+function deliveryBaseline(label, record, entry, next) {
+  const decision = deliveryDecision(label, record, next.description)
+  if (!record) {
+    const instructions = element('details', null, 'delivery-baseline-specs')
+    instructions.append(element('summary', next.label),
+      element('code', 'project-trace milestone ' + next.command + ' ' + entry.id + ' --by "NAME"', 'delivery-command'))
+    decision.append(instructions)
+    return decision
+  }
+  const requirements = record.requirements || []
+  const differentGoal = record.goal && record.goal !== entry.goal
+  if (differentGoal || requirements.length) {
+    const specs = element('details', null, 'delivery-baseline-specs')
+    const caption = differentGoal ? (requirements.length ? 'Goal and requirements' : 'Goal')
+      : countLabel(requirements.length, 'requirement')
+    specs.append(element('summary', caption + ' at this revision'))
+    if (differentGoal) specs.append(element('p', record.goal, 'delivery-baseline-goal'))
+    if (requirements.length) {
+      const list = element('ul', null, 'delivery-baseline-list')
+      for (const requirement of requirements) {
+        const item = element('li')
+        item.append(element('strong', requirement.title), element('code', requirement.id))
+        for (const scenario of requirement.scenarios) item.append(deliveryCriteria(scenario))
+        list.append(item)
+      }
+      specs.append(list)
+    }
+    decision.append(specs)
+  }
+  if (record.verification?.tests?.length) {
+    const tests = record.verification.tests
+    const evidence = element('p', null, 'delivery-note')
+    evidence.append(countLabel(tests.length, 'test') + ' passed at acceptance ',
+      element('code', tests.join(', ')))
+    decision.append(evidence)
+  }
+  return decision
+}
+
+function deliveryGoal(entry) {
+  const hero = element('section', null, 'panel delivery-hero')
+  const goal = element('div', null, 'delivery-goal')
+  goal.append(element('p', entry.id ? 'Milestone ' + entry.id : 'Project goal', 'delivery-kicker'),
+    element('h2', entry.title))
+  if (entry.goal && entry.goal !== entry.title) goal.append(element('p', entry.goal, 'delivery-goal-text'))
+  if (!entry.goal) goal.append(element('p', 'Add the intended outcome in trace.config.yaml.', 'delivery-note'))
+  if (entry.outOfScope?.length) {
+    const excluded = element('div', null, 'delivery-exclusions')
+    excluded.append(element('h3', 'Out of scope'))
+    const list = element('ul')
+    for (const item of entry.outOfScope) list.append(element('li', item))
+    excluded.append(list)
+    goal.append(excluded)
+  }
+  const scenarios = element('a', 'View acceptance scenarios', 'delivery-mobile-link')
+  scenarios.href = '#acceptance-scenarios'
+  goal.append(scenarios)
+  const baselines = element('div', null, 'delivery-baselines')
+  baselines.append(deliveryBaseline('Goal confirmation', entry.approved, entry, {
+    description: 'Confirm the goal and scenarios with the requester.', label: 'Record confirmation', command: 'approve',
+  }), deliveryBaseline('Delivery acceptance', entry.accepted, entry, {
+    description: 'Verify the delivery revision and record the acceptance decision.', label: 'Record acceptance', command: 'accept',
+  }))
+  hero.append(goal, baselines)
+  return hero
+}
+
+function deliveryTasks(title, entries, empty) {
+  const { section } = panel(title, entries.length)
+  if (!entries.length) {
+    section.append(element('p', empty, 'empty'))
+    return section
+  }
+  const list = tasks => {
+    const items = element('ul', null, 'entity-list')
+    for (const task of tasks) {
+      const row = element('li')
+      const parts = [task.id, task.optional ? 'Optional' : '', ...(task.blockers?.length
+        ? ['Waiting for ' + task.blockers.map(key => nodes.get(key)?.title || key).join(', ')] : [])]
+      row.append(entityButton(task, parts.filter(Boolean).join(' · ')))
+      items.append(row)
+    }
+    return items
+  }
+  section.append(list(entries.slice(0, 4)))
+  if (entries.length > 4) {
+    const more = element('details', null, 'delivery-more')
+    more.append(element('summary', 'Show ' + (entries.length - 4) + ' more'), list(entries.slice(4)))
+    section.append(more)
+  }
+  return section
+}
+
+function deliveryDelta(requirement) {
+  const content = element('span')
+  const operation = requirement.operation?.toLowerCase() || 'proposed'
+  const badge = element('span', operation[0].toUpperCase() + operation.slice(1), 'delivery-operation')
+  badge.dataset.operation = operation
+  content.append(badge, element('span', requirement.title), element('code', requirement.id))
+  return content
+}
+
+function deliveryDifference(entry) {
+  const { difference } = entry
+  const decision = difference.kind === 'accepted' || entry.accepted ? 'acceptance' : 'confirmation'
+  const previous = difference.milestone && difference.milestone !== entry.id ? difference.milestone + ' ' : ''
+  const title = 'Changes since ' + previous + decision
+  const { section } = panel(title, difference.requirements.length, 'Compared with revision ' + difference.commit.slice(0, 12))
+  if (difference.goalChanged) section.append(element('p', 'The goal or items outside scope have changed.', 'delivery-diff-note'))
+  if (!difference.goalChanged && !difference.requirements.length) {
+    section.append(element('p', 'The current goal and requirements match this revision.', 'empty'))
+  }
+  const list = element('ul', null, 'delivery-delta delivery-diff')
+  for (const requirement of difference.requirements) {
+    const row = element('li')
+    const compare = element('details')
+    const header = element('summary')
+    header.append(deliveryDelta(requirement))
+    compare.append(header)
+    for (const [caption, record] of [['At this revision', requirement.previous], ['Current checkout', requirement.current]]) {
+      if (!record) continue
+      const content = element('div', null, 'delivery-criteria')
+      content.append(element('h3', caption), element('strong', record.title))
+      if (record.description) content.append(element('p', record.description))
+      for (const scenario of record.scenarios) content.append(deliveryCriteria(scenario))
+      compare.append(content)
+    }
+    row.append(compare)
+    list.append(row)
+  }
+  section.append(list)
+  return section
+}
+
+function deliveryChanges(changes) {
+  const drafts = changes.filter(item => !item.archived)
+  const { section } = panel('Active proposals', drafts.length)
+  if (!drafts.length) section.append(element('p', 'No active proposals for this milestone.', 'empty'))
+  for (const item of drafts) {
+    const row = element('article', null, 'delivery-proposal')
+    row.append(element('h3', item.title || item.id))
+    if (item.why) row.append(element('p', item.why))
+    const scope = Array.isArray(item.scope) ? item.scope.join('\n') : item.scope
+    if (scope) row.append(element('p', scope, 'delivery-note'))
+    const deltas = element('ul', null, 'delivery-delta')
+    for (const requirement of item.requirements) {
+      const change = element('li')
+      change.append(deliveryDelta(requirement))
+      deltas.append(change)
+    }
+    if (item.requirements.length) row.append(deltas)
+    else row.append(element('p', 'No requirement edits recorded for this proposal.', 'delivery-note'))
+    section.append(row)
+  }
+  return section
+}
+
+function deliveryEvidence() {
+  const scenarioCount = report.coverage.reduce((total, item) => total + item.scenarios.length, 0)
+  const { section } = panel('Acceptance scenarios', scenarioCount, 'Runs are matched to the current revision and working files.')
+  section.id = 'acceptance-scenarios'
+  if (!scenarioCount) section.append(element('p', 'No scenarios recorded in this scope.', 'empty'))
+  const list = element('ul', null, 'entity-list')
+  for (const { requirement, scenarios } of report.coverage) {
+    for (const scenario of scenarios) {
+      const row = element('li')
+      const node = nodes.get('scenario:' + scenario.id)
+      if (node) row.append(entityButton(node, requirement.title))
+      if (scenario.tests.length) {
+        const links = element('div', null, 'delivery-test-links')
+        for (const key of scenario.tests) {
+          const test = nodes.get(key)
+          if (test) {
+            const link = entityLink(key)
+            link.append(' ', status(test))
+            links.append(link)
+          }
+        }
+        row.append(links)
+      } else row.append(element('p', 'No linked verification test.', 'delivery-no-test'))
+      list.append(row)
+    }
+  }
+  section.append(list)
+  return section
+}
+
+function overview() {
+  const entries = report.delivery?.milestones || report.milestones
+  if (!report.milestone && entries.length > 1) {
+    const grid = element('div', null, 'delivery-grid')
+    for (const entry of entries) {
+      const card = element('article', null, 'panel delivery-milestone')
+      card.append(element('p', 'Milestone ' + entry.id, 'delivery-kicker'), element('h2', entry.title))
+      if (entry.goal && entry.goal !== entry.title) card.append(element('p', entry.goal, 'delivery-goal-text'))
+      card.append(deliveryDecision('Goal confirmation', entry.approved, 'Awaiting confirmation.'),
+        deliveryDecision('Delivery acceptance', entry.accepted, 'Awaiting acceptance.'))
+      const url = new URL(window.location.href)
+      url.searchParams.set('milestone', entry.id)
+      const scopeLink = element('a', 'View milestone', 'delivery-scope-link')
+      scopeLink.href = url.href
+      scopeLink.setAttribute('aria-label', 'View milestone ' + entry.id)
+      card.append(scopeLink)
+      grid.append(card)
+    }
+    view.append(grid)
+    return
+  }
+  const entry = entries.find(item => item.id === report.milestone) || entries[0]
+  if (entry) view.append(deliveryGoal(entry))
+  else {
+    const { section } = panel('Project goal')
+    section.append(element('p', 'Add a milestone and its intended outcome in trace.config.yaml.', 'empty'))
+    view.append(section)
+  }
+  const tasks = ofKind('task')
+  const hasImplementation = task => task.state === 'implemented' || task.state === 'verified'
+  const finished = tasks.filter(hasImplementation)
+  const remaining = tasks.filter(task => !hasImplementation(task))
+  const work = element('div', null, 'delivery-grid')
+  work.append(deliveryTasks('Completed work', finished, 'No work with a linked implementation yet.'),
+    deliveryTasks('Work remaining', remaining, 'No open tasks in this scope.'))
+  const details = element('div', null, 'delivery-grid')
+  const proposals = element('div', null, 'delivery-stack')
+  if (entry?.difference) proposals.append(deliveryDifference(entry))
+  proposals.append(deliveryChanges(entry?.changes || []))
+  details.append(proposals, deliveryEvidence())
+  view.append(work, details)
 }
 
 function architecture() {
@@ -278,10 +566,13 @@ function agents() {
 function diagnostics() {
   const area = $('#diagnostics')
   area.replaceChildren()
-  if (!report.issues.length) return
+  const delivery = report.delivery?.diagnostics || []
+  const count = report.issues.length + delivery.length
+  if (!count) return
   const disclosure = element('details')
-  disclosure.append(element('summary', countLabel(report.issues.length, 'trace diagnostic') + ' in the project'))
+  disclosure.append(element('summary', countLabel(count, 'trace diagnostic') + ' in the project'))
   const list = element('ul')
+  for (const message of delivery) list.append(element('li', message))
   for (const issue of report.issues) {
     const source = issue.source
     list.append(element('li', [issue.severity, issue.message, source && source.path + (source.line ? ':' + source.line : '')]
@@ -295,7 +586,8 @@ function renderView() {
   diagram?.dispose?.()
   diagram = undefined
   view.replaceChildren()
-  const renderTab = { architecture, tasks, coverage, agents }
+  $('#metrics').hidden = tab === 'overview'
+  const renderTab = { overview, architecture, tasks, coverage, agents }
   renderTab[tab]()
   showInspector()
 }
@@ -305,12 +597,23 @@ function populateScopes(data) {
   const group = element('optgroup')
   group.label = 'Milestones'
   for (const entry of data.milestones) {
-    const option = new Option(entry.id, entry.id)
+    const option = new Option(entry.id + ' · ' + entry.title, entry.id)
     option.title = entry.title
     group.append(option)
   }
   milestone.replaceChildren(new Option('Entire project', ''), group)
   milestone.value = current
+}
+
+function loadScopeFromUrl() {
+  const scope = new URL(window.location.href).searchParams.get('milestone') || ''
+  if (!loading && report?.milestone === (scope || null)) return
+  milestone.value = scope
+  if (milestone.value !== scope) {
+    milestone.append(new Option(scope, scope))
+    milestone.value = scope
+  }
+  return load()
 }
 
 async function load(quiet = false) {
@@ -334,10 +637,11 @@ async function load(quiet = false) {
     const scopeChanged = !report || report.milestone !== data.milestone
     report = data
     nodes = new Map(report.nodes.map(node => [node.key, node]))
-    if (!nodes.has(selection)) {
+    if (scopeChanged || !nodes.has(selection)) {
       selection = defaultSelection()
       trail = []
-    } else trail = scopeChanged ? [] : trail.filter(key => nodes.has(key))
+      inspectorTrigger = undefined
+    } else trail = trail.filter(key => nodes.has(key))
     populateScopes(data)
     summary.textContent = data.snapshot.commit?.slice(0, 12) || 'Uncommitted'
     $('#project-name').textContent = data.projectName
@@ -370,11 +674,20 @@ document.querySelectorAll('nav button').forEach(button => {
     if (!report) return
     selection = defaultSelection()
     trail = []
+    inspectorTrigger = undefined
     renderView()
     detail.scrollTop = 0
   })
 })
 $('#refresh').addEventListener('click', () => load())
-milestone.addEventListener('change', () => load())
-load()
+milestone.addEventListener('change', () => {
+  const url = new URL(window.location.href)
+  if (milestone.value) url.searchParams.set('milestone', milestone.value)
+  else url.searchParams.delete('milestone')
+  url.hash = ''
+  if (url.href !== window.location.href) window.history.pushState(null, '', url)
+  return load()
+})
+window.addEventListener('popstate', loadScopeFromUrl)
+loadScopeFromUrl()
 setInterval(() => { if (!document.hidden) load(true) }, 5000)

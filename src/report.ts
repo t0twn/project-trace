@@ -4,6 +4,7 @@ import { agentSessions } from './agents.ts'
 import type { AgentSession } from './agents.ts'
 import { key } from './graph.ts'
 import type { Key, Node } from './graph.ts'
+import { projectForMilestone } from './project.ts'
 import type { Project } from './project.ts'
 
 export type State = 'planned' | 'blocked' | 'in-progress' | 'implemented' | 'verified' | 'failed'
@@ -44,11 +45,15 @@ function capabilityScope(project: Project, milestone?: string) {
   return targets
 }
 
-export function milestoneScope(project: Project, milestone?: string, capabilities = capabilityScope(project, milestone)) {
+export function milestoneScope(project: Project, milestone?: string) {
+  const scoped = projectForMilestone(project, milestone)
+  return scopeForProject(scoped, milestone, capabilityScope(scoped, milestone))
+}
+
+function scopeForProject(project: Project, milestone: string | undefined, capabilities: Map<Key, Set<Key>>) {
   const { graph } = project
   if (!milestone) return new Set(graph.nodes.keys())
   const target = key('milestone', milestone)
-  if (!graph.nodes.has(target)) throw new Error(`Unknown milestone ${milestone}`)
   const scope = new Set<Key>([target])
   const includes = new Set(['implements', 'expects', 'verifies', 'source', 'target', 'part_of', 'scenario_of',
     'changes', 'uses_term', 'guided_by', 'touches', 'defined_in', 'planned_in'])
@@ -101,9 +106,10 @@ export async function reportContext(project: Project, ciOnly = false) {
 
 export function computeReport(project: Project, base: Snapshot, evidence: Map<Key, Evidence>,
   agents: Map<Key, AgentEvent[]>, milestone?: string, sessions: AgentSession[] = []) {
-  const { graph, activeScenarioOwner } = project
-  const capabilities = capabilityScope(project, milestone)
-  const scope = milestoneScope(project, milestone, capabilities)
+  const scoped = projectForMilestone(project, milestone)
+  const { graph, activeScenarioOwner } = scoped
+  const capabilities = capabilityScope(scoped, milestone)
+  const scope = scopeForProject(scoped, milestone, capabilities)
   const inProjection = (from: Key, to: Key) => scope.has(to) && (capabilities.get(from)?.has(to) ?? true)
   const statuses = new Map<Key, Detail>()
 

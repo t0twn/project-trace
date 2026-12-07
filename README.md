@@ -20,8 +20,18 @@ flowchart LR
 
 Requires Git and Node.js 24 or later.
 
+To explore a real dashboard before setting up your repository, run these commands from this checkout.
+
 ```sh
 npm ci
+npm run demo
+```
+
+Open the printed local URL. **MVP** shows the library reader's accepted delivery and the test that first failed and then passed. **NEXT** shows the proposed confirmation rule and its failing scenario. The demo runs in a temporary Git repository and removes it when you stop the server.
+
+To track your own Git repository, build and install the CLI or use it from this checkout.
+
+```sh
 npm run build
 ./dist/cli.js init /path/to/project --skill codex
 ./dist/cli.js -C /path/to/project --help
@@ -47,6 +57,25 @@ Two readers reserve the same borrowed copy. When it comes back, only the first r
 
 The shipped workflow skill can be used for requirements, glossary and ADR handoff, vertical task slices, and test-driven implementation. If you use Matt Pocock's local tickets, link the Markdown paths from `tasks[].tickets` in the change manifest. OpenSpec retains the task checklist and its completion state. The CLI executes verification and records evidence. The agent diagnoses and repairs defects.
 
+### Confirm a goal and accept a delivery
+
+Give the milestone a user-facing goal in `trace.config.yaml`. Keep observable behavior and stable scenario IDs in OpenSpec. Put the motivation, what will change, and deferred requests in the proposal. Existing milestones with a single title string still work.
+
+```yaml
+milestones:
+  MVP:
+    title: Library pickup
+    goal: The next reader can collect the returned book as soon as the first reader cancels.
+    out_of_scope:
+      - Multiple copies and notifications
+```
+
+1. Commit the proposal, linked specifications and goal. Review the scenarios with the requester, then run `project-trace milestone approve MVP --by "Reviewer name"` after they confirm. Commit the addition to `trace.config.yaml` so future checkouts can see the decision.
+2. Use `project-trace milestone show MVP` or the dashboard to orient a new Agent. The report compares the current behavior against the recorded delivery or goal confirmation. Review and record another approval when the proposed behavior changes. Implementation refactors can keep the existing approval.
+3. After implementing, committing and verifying the delivery, ask the requester to try that revision. On acceptance, run `project-trace milestone accept MVP --by "Reviewer name"` and commit the recorded decision. The record points to the revision that was tried and the tests that passed there. Teams can review these edits in their usual pull-request workflow.
+
+The verification states describe the current checkout. The accepted revision and its criteria remain available on the overview while the worktree, test status or next milestone changes. Set `based_on: MVP` on a successor milestone to compare its affected requirements with MVP's recorded revision before the successor has its own decision.
+
 ## Data sources
 
 | Data | Authoritative file or source |
@@ -55,7 +84,7 @@ The shipped workflow skill can be used for requirements, glossary and ADR handof
 | Components and interactions | LikeC4 DSL under `docs/architecture` by default |
 | Domain terms and decisions | `GLOSSARY.md` and `docs/adr/` |
 | Task title and completion | OpenSpec `tasks.md` |
-| Milestones | `trace.config.yaml` |
+| Milestone goals, scope and recorded decisions | `trace.config.yaml` |
 | Cross-tool links and test commands | Each change's `trace.yaml` |
 | Submitted code | Git history reachable from HEAD |
 | Agent activity and verification | Local records under `.project-trace/` |
@@ -68,6 +97,7 @@ The [trace template](scaffold/openspec/schemas/arch-driven/templates/trace.yaml)
 
 ```sh
 project-trace status --milestone MVP
+project-trace milestone show MVP
 project-trace inspect relation cli_to_pickup --depth 2
 project-trace coverage --milestone MVP
 project-trace diagram --milestone MVP --view progress > progress.mmd
@@ -77,7 +107,9 @@ project-trace likec4
 project-trace serve
 ```
 
-The dashboard listens on localhost and updates from the current checkout. Select **Entire project** for the target architecture or choose a milestone to see its components, interactions and progress. **Structure** shows milestone membership and **Progress** shows the computed state of each component and interaction. Select a component or a labeled arrow to inspect its requirements, tasks, commits and test evidence. Its Agents view shows recorded sessions, task assignments and the command to resume a session.
+The dashboard opens on **Overview**. Choose a milestone to read its goal, confirmation and acceptance, completed and pending work, active proposals and their scenarios. Open a scenario or test to inspect the evidence. A test shows recent runs and the output captured from local failures. Share a milestone link within a running local dashboard using `?milestone=MVP`.
+
+The **Architecture** view shows the target structure and computed progress for the current scope. Select a component or labeled arrow to inspect its requirements, tasks, commits and test evidence. **Agents** shows recorded sessions, task assignments and the command to resume a session.
 
 `sync` writes a rebuildable JSON and SQLite index, a traceability matrix in CSV, and Mermaid diagrams for architecture, progress and dependencies. The SQLite index has `entities`, `links`, `coverage` and `metadata` tables. The `matrix` command exports one row per requirement scenario as CSV or JSON. Reports read the current checkout and support `--json`.
 
@@ -109,7 +141,7 @@ project-trace hook install claude
 project-trace watch
 ```
 
-Git hooks validate the staged files and check any trace trailers supplied in the commit message. Commits that modify a path listed in `tasks[].files`, or use a conventional `feat:` or `fix:` subject, require a valid `Task:` trailer. Housekeeping commits can omit trailers. A functional commit made with hooks disabled remains inspectable by SHA and CI reports its missing task association. Successful commits, branch checkouts and merges rebuild the index and native views. If an existing hook occupies the same path, add the corresponding `project-trace hook git <event> "$@"` call to it. The installer preserves existing hooks. Run these installation commands in each clone that should run the integration.
+Git hooks validate staged files, compare canonical spec changes against OpenSpec deltas, and check trace trailers. Commits that modify a path listed in `tasks[].files`, or use a conventional `feat:` or `fix:` subject, require a valid `Task:` trailer for a task that was active at that revision. Paths outside the declared task plan produce a warning so plans can evolve with implementation. Successful commits, branch checkouts and merges rebuild the index and native views. If an existing hook occupies the same path, add the corresponding `project-trace hook git <event> "$@"` call to it. Run the installation in each clone that should run the integration.
 
 Agent hook installation registers project-local hooks in `.codex/hooks.json` or `.claude/settings.json`. Ensure `project-trace` is available on the client PATH, or use `--executable /path/to/project-trace`. Codex requires reviewing newly registered commands in `/hooks`. Claude Code applies its project trust settings. Mention one known task ID in a prompt, or use a line such as `Project-Trace-Task: TASK-001` when discussing several tasks. The hook assigns the session and records when it starts, works, stops and ends. Existing manual `task start` and `task stop` commands remain available for other agents. The stored records contain session IDs, timestamps, event names and task IDs. [Codex hook docs](https://learn.chatgpt.com/docs/hooks) · [Claude Code hook docs](https://code.claude.com/docs/en/hooks)
 
@@ -120,6 +152,7 @@ Agent hook installation registers project-local hooks in `.codex/hooks.json` or 
 ```sh
 # In the CI runner after checking out the commit with Git history and installing project dependencies
 project-trace validate
+project-trace validate --base BASE_REV
 project-trace ci run --milestone MVP
 project-trace ci gate --milestone MVP --require-ci
 
@@ -130,6 +163,8 @@ project-trace watch --github owner/repository --workflow project-trace.yml
 ```
 
 `ci run` verifies a clean committed checkout and writes `.project-trace/ci/evidence.json`, including failed test results and the run identity. Publish that file as an artifact named `project-trace-evidence`. `ci pull` uses the authenticated GitHub CLI and checks the run's URL, commit and attempt against the artifact. `ci import` accepts the same manifest from a trusted CI source. Results transfer across clones of the same revision and fingerprint. Historical results stay visible as stale. Both `ci run` and `ci gate` check task trailers on the checked-out commit. Pass `--base REV` to check all non-merge commits in `REV..HEAD`. The composite action supplies the push or pull-request base when available. The CI gate checks the milestone's requirements, scenarios and tracked interactions with independently linked evidence.
+
+For canonical specification changes, CI checks matching OpenSpec deltas across the submitted range. New or revised behavior needs an updated acceptance scenario linked to a test. Use `acceptance_rationale` in the change manifest when existing scenarios already cover a clarification or when retiring a scenario. A milestone with a recorded approval also checks its current goal, scope and behavior against that decision in the gate. Run `validate --base BASE_REV` to get the specification check locally before running tests.
 
 Use the [GitHub Actions composite action](integrations/github-actions/action.yml) after a full-history checkout and Node 24 setup. When checking pull requests, check out the PR head revision if you intend to pull its evidence against that revision. The action publishes failure evidence using the same artifact contract. [GitHub Actions artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data)
 

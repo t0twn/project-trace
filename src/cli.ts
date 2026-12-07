@@ -21,16 +21,22 @@ import { checkCommitTasks, ciSource, importBundle, pullGitHub, requireCleanCiChe
 import { nativeViews } from './native-views.ts'
 import { watch } from './watch.ts'
 import { matrix, matrixCsv } from './matrix.ts'
+import { changesSinceApproval, delivery, milestoneFailures, recordMilestoneDecision } from './delivery.ts'
+import { checkSpecDrift } from './drift.ts'
 
 const help = `Usage: project-trace [-C directory] <command> [options]
 
   init [directory] [--no-commit] [--skill codex|claude]
                        Install OpenSpec/LikeC4 scaffolding and commit it
-  validate [--strict]  Check data, references and task dependency cycles
+  validate [--strict] [--base REV]
+                       Check trace data and optionally compare approved behavior
   sync [--milestone ID]
                        Rebuild the local index and diagrams
   status [--milestone ID]
                        Show task, architecture and evidence state
+  milestone show ID    Read the goal, decisions and current progress
+  milestone approve|accept ID --by NAME
+                       Record goal approval or delivery acceptance for this revision
   inspect KIND ID [--depth N]
                        Follow links in both directions (default depth: 1)
   coverage [--milestone ID] [--check]
@@ -91,13 +97,15 @@ const options = {
   interval: { type: 'string' },
   github: { type: 'string' },
   workflow: { type: 'string' },
+  by: { type: 'string' },
 } as const
 
 const commands: Record<string, Array<keyof typeof options>> = {
   init: ['no-commit', 'skill', 'json'],
-  validate: ['strict', 'json'],
+  validate: ['strict', 'base', 'json'],
   sync: ['milestone', 'json'],
   status: ['milestone', 'json'],
+  milestone: ['by', 'json'],
   inspect: ['depth', 'json'],
   coverage: ['milestone', 'check', 'json'],
   matrix: ['milestone', 'json'],
@@ -158,7 +166,7 @@ async function main() {
   }
   const cwd = resolve(values.directory || '.')
   const print = (data: unknown, text: () => string) => console.log(values.json ? JSON.stringify(data, null, 2) : text())
-  const counts: Record<string, number> = { init: 1, inspect: 2, task: 2, schema: 1, ci: 2 }
+  const counts: Record<string, number> = { init: 1, inspect: 2, task: 2, schema: 1, ci: 2, milestone: 2 }
   if (!['commit', 'hook'].includes(command) && args.length > (counts[command] ?? 0)) {
     throw new Error(`Unexpected arguments to ${command}`)
   }
@@ -208,6 +216,9 @@ async function main() {
     }
     throw new Error('Usage: project-trace hook install git|codex|claude')
   }
+  if (!await exists(join(root, 'trace.config.yaml'))) {
+    throw new Error('Project Trace is not initialized here. Run project-trace init --no-commit at the Git root.')
+  }
   if (command === 'serve') {
     await serve(root, integer(values.port, 4173, 65535, '--port'))
     return 0
@@ -223,17 +234,53 @@ async function main() {
   const verificationBase = command === 'verify' || ciRun ? await snapshot(root) : undefined
   const project = await loadProject(root)
   if (ciRun || ciOperation === 'gate') checkCommitTasks(project, values.base)
+  if (ciRun || ciOperation === 'gate' || command === 'validate' && values.base) {
+    checkSpecDrift(project, values.base)
+  }
   if (command === 'validate') {
     showIssues(project, values.json)
     const valid = values.strict ? !project.graph.issues.length : !hasErrors(project)
     print({ valid, issues: project.graph.issues }, () => valid ? 'Trace is valid.' : 'Trace validation failed.')
     return valid ? 0 : 1
   }
+  if (command === 'milestone') {
+    const [operation, id] = args
+    if (!id || !['show', 'approve', 'accept'].includes(operation) ||
+      (operation === 'show' ? values.by !== undefined : !values.by?.trim())) {
+      throw new Error('Usage: milestone show ID or milestone approve|accept ID --by NAME')
+    }
+    if (operation === 'show') {
+      const report = await buildReport(project, id)
+      const overview = await delivery(project, () => report, id)
+      const milestone = overview.milestones[0]
+      if (!milestone) throw new Error(`Unknown milestone ${id}`)
+      print({ ...milestone, progress: report.progress, coverage: report.coverage, diagnostics: overview.diagnostics }, () => [
+        `${id} · ${milestone.title}`,
+        milestone.goal ?? 'Set the goal in trace.config.yaml.',
+        ...milestone.outOfScope.map(item => 'Out of scope · ' + item),
+        milestone.approved ? `Approved by ${milestone.approved.by} at ${milestone.approved.commit.slice(0, 12)}` : 'Goal approval pending',
+        milestone.accepted ? `Accepted by ${milestone.accepted.by} at ${milestone.accepted.commit.slice(0, 12)}` : 'Delivery acceptance pending',
+        ...milestone.changes.filter(change => !change.archived).map(change => `Proposal · ${change.title}`),
+        ...(milestone.difference?.requirements.map(change => `${change.operation} · ${change.id} · ${change.title}`) ?? []),
+        ...report.coverage.map(item => `${item.state} · ${item.requirement.id} · ${item.requirement.title}`),
+        ...overview.diagnostics,
+      ].join('\n'))
+      return 0
+    }
+    if (hasErrors(project)) {
+      showIssues(project, values.json)
+      return 1
+    }
+    const record = await recordMilestoneDecision(project, id, operation === 'approve' ? 'approved' : 'accepted', values.by!)
+    print(record, () => `${id} ${record.kind} by ${record.by} at ${record.commit.slice(0, 12)}. Review and commit trace.config.yaml to share the record.`)
+    return 0
+  }
   if (['verify', 'commit', 'task', 'sync', 'ci', 'likec4'].includes(command) && hasErrors(project)) {
     showIssues(project, values.json)
     print({ issues: project.graph.issues }, () => 'Resolve trace errors and rerun the command.')
     return 1
   }
+  if (ciRun || ciOperation === 'gate') showIssues(project, values.json)
   if (command === 'likec4') {
     const native = await nativeViews(project)
     print(native, () => native.workspace)
@@ -266,7 +313,7 @@ async function main() {
     const output = source ? await writeBundle(values.out ? resolve(cwd, values.out) :
       join(root, '.project-trace/ci/evidence.json'), verificationBase!, source, results) : undefined
     if (output) await syncProject(project, await buildReport(project))
-    print(output ? { output, results } : results, () =>
+    print(output ? { output, results, issues: project.graph.issues } : results, () =>
       [...results.map(run => `${run.test} ${run.result}${run.reason ? ' · ' + run.reason : ''}`),
         ...(output ? [output] : [])].join('\n'))
     return results.every(run => run.result === 'passed') ? 0 : 1
@@ -297,20 +344,14 @@ async function main() {
     if (ciOperation !== 'gate' || args.length !== 1 || !values.milestone) {
       throw new Error('Usage: project-trace ci run|import|pull|gate; gate requires --milestone')
     }
-    const tracked = report.nodes.filter(node => !node.archived && ['requirement', 'scenario', 'relation'].includes(node.kind))
-    const failures = tracked.filter(node => node.state !== 'verified').map(node => node.key)
-    for (const task of report.nodes.filter(node => node.kind === 'task' && !node.optional && !node.dependencyContext)) {
-      if (task.state !== 'verified' && task.state !== 'implemented') failures.push(task.key)
-    }
-    const requiredTests = new Set(tracked.flatMap(node => node.tests ?? []))
-    if (values['require-ci']) {
-      for (const test of report.nodes.filter(node => requiredTests.has(node.key))) {
-        if (!test.evidence?.ci || test.verification !== 'passed') failures.push(test.key)
-      }
-    }
-    if (!tracked.length) throw new Error('No requirements, scenarios or relations in this milestone')
-    print({ valid: !failures.length, failures }, () => failures.length ? failures.join('\n') : 'CI gate passed.')
-    return failures.length ? 1 : 0
+    const { failures } = milestoneFailures(report, values['require-ci'])
+    const unapproved = await changesSinceApproval(root, values.milestone, report)
+    const valid = !failures.length && !unapproved.length
+    print({ valid, failures, unapproved, issues: project.graph.issues }, () => valid ? 'CI gate passed.' : [
+      ...failures,
+      ...(unapproved.length ? [`Review and approve changes to ${unapproved.join(', ')} in milestone ${values.milestone}.`] : []),
+    ].join('\n'))
+    return valid ? 0 : 1
   }
   if (command === 'task') {
     const [action, id] = args

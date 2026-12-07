@@ -15,11 +15,31 @@ const path = z.string().min(1).refine(value => !isAbsolute(value) &&
   'Expected a project-relative path')
 const ids = z.array(id).default([])
 
+export const milestoneDecisionSchema = z.strictObject({
+  kind: z.enum(['approved', 'accepted']),
+  commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  by: name,
+  at: z.iso.datetime(),
+  requirements: z.array(z.strictObject({ id: requirementId, title: name, source: path })).default([]),
+  verification: z.strictObject({
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    tests: z.array(testId),
+  }).optional(),
+})
+
+const milestoneSchema = z.union([name, z.strictObject({
+  title: name,
+  goal: name.optional(),
+  out_of_scope: z.array(name).default([]),
+  based_on: id.optional(),
+  decisions: z.array(milestoneDecisionSchema).default([]),
+})])
+
 export const configSchema = z.strictObject({
   version: z.literal(1),
   architecture: path.default('docs/architecture'),
   likec4_project: id.optional(),
-  milestones: z.record(id, name).default({ MVP: 'Minimum viable product' }),
+  milestones: z.record(id, milestoneSchema).default({ MVP: 'Minimum viable product' }),
   glossary: path.default('GLOSSARY.md'),
   decisions: path.default('docs/adr'),
 })
@@ -27,6 +47,7 @@ export const configSchema = z.strictObject({
 export const traceSchema = z.strictObject({
   change: changeId,
   milestone: id,
+  acceptance_rationale: z.record(requirementId, name).default({}),
   capabilities: z.array(z.strictObject({
     id: z.string().regex(/^CAP-[A-Za-z0-9][A-Za-z0-9_-]*$/),
     name,
@@ -64,6 +85,7 @@ export const traceSchema = z.strictObject({
 })
 
 export type Config = z.infer<typeof configSchema>
+export type MilestoneDecision = z.infer<typeof milestoneDecisionSchema>
 export type Trace = z.infer<typeof traceSchema>
 export type TestDefinition = Trace['tests'][number]
 
@@ -72,8 +94,11 @@ export function portablePath(root: string, file: string) {
 }
 
 export async function readYaml<T>(root: string, file: string, schema: z.ZodType<T>): Promise<T> {
-  const source = portablePath(root, file)
-  const doc = parseDocument(await readFile(file, 'utf8'))
+  return parseYaml(portablePath(root, file), await readFile(file, 'utf8'), schema)
+}
+
+export function parseYaml<T>(source: string, contents: string, schema: z.ZodType<T>): T {
+  const doc = parseDocument(contents)
   if (doc.errors.length) {
     throw new Error(`${source}: ${doc.errors.map(error => error.message).join('\n')}`)
   }

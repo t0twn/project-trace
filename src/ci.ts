@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { comparisonBase, outsideTaskPlan, tasksAtRevision, treeContains } from './drift.ts'
 import { evidenceSchema, matches, provenanceSchema, saveEvidence, snapshot } from './evidence.ts'
 import type { Evidence, Provenance, Snapshot } from './evidence.ts'
 import { atomicWrite, prepareState } from './files.ts'
@@ -34,24 +35,39 @@ export function ciSource(provider?: string, run?: string) {
 }
 
 export function checkCommitTasks(project: Project, base?: string) {
-  const revision = head(project.root)
+  const { graph, root } = project
+  const revision = head(root)
   if (!revision) return
-  let range = [revision + '^!']
-  if (base) {
-    const start = /^0{40}$|^0{64}$/.test(base) ? undefined :
-      git(project.root, 'rev-parse', '--verify', '--end-of-options', base + '^{commit}').trim()
-    range = start ? [start + '..' + revision] : [revision]
-  } else {
-    const [, parent, secondParent] = git(project.root, 'rev-list', '--parents', '-1', revision).trim().split(' ')
-    if (secondParent) range = [parent + '..' + revision]
-  }
-  const revisions = new Set(git(project.root, 'rev-list', '--no-merges', ...range).trim().split('\n'))
+  const start = comparisonBase(root, revision, base)
+  const range = start ? `${start}..${revision}` : revision
+  const revisions = new Set(git(root, 'rev-list', '--no-merges', range).trim().split('\n'))
   const paths = implementationPaths(project)
-  for (const commit of project.graph.of('commit')) {
-    if (!revisions.has(commit.id) || project.graph.out(commit.key, 'implements').some(to => to.startsWith('task:'))) continue
-    const touched = project.graph.out(commit.key, 'touches').some(to => paths.has(project.graph.nodes.get(to)!.id))
-    if ((touched || functionalSubject(commit.title)) && git(project.root, 'ls-tree', '--name-only', commit.id, '--', 'trace.config.yaml').trim()) {
-      project.graph.issue(`Functional commit ${commit.id.slice(0, 12)} requires a valid Task trailer`)
+  const hasTask = tasksAtRevision(root)
+  for (const commit of graph.of('commit')) {
+    if (!revisions.has(commit.id)) continue
+    const tasks = graph.out(commit.key, 'implements').filter(to => to.startsWith('task:'))
+    const files = graph.out(commit.key, 'touches').map(to => graph.nodes.get(to)!.id)
+    const functional = functionalSubject(commit.title) || files.some(file => paths.has(file))
+    if ((!tasks.length && !functional) || !treeContains(root, commit.id, 'trace.config.yaml')) continue
+    const short = commit.id.slice(0, 12)
+    if (!tasks.length) {
+      graph.issue(`Functional commit ${short} requires a valid Task trailer`)
+      continue
+    }
+    for (const id of tasks) {
+      const task = graph.nodes.get(id)!
+      const owner = graph.nodes.get(graph.out(id, 'part_of')[0])!
+      const active = `openspec/changes/${owner.id}/tasks.md`
+      if (hasTask(commit.id, active, task.id)) continue
+      const previous = comparisonBase(root, commit.id)
+      const archived = task.archived && task.source && hasTask(commit.id, task.source.path, task.id)
+      // A commit may implement a task as it archives it or import an existing completed project.
+      if (archived && (!previous || !treeContains(root, previous, 'trace.config.yaml') || hasTask(previous, active, task.id))) continue
+      graph.issue(`Commit ${short} references ${id}, which was archived or unavailable at that revision`)
+    }
+    const outside = outsideTaskPlan(graph, tasks, files)
+    if (outside.length) {
+      graph.issue(`Commit ${short} touches paths outside the declared task plan: ${outside.join(', ')}`, undefined, 'warning')
     }
   }
 }

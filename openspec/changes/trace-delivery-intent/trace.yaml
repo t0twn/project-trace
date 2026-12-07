@@ -1,0 +1,111 @@
+change: trace-delivery-intent
+milestone: MVP
+capabilities:
+  - id: CAP-MILESTONE-DELIVERY
+    name: Record and show milestone delivery
+    requirements: [REQ-MILESTONE-DECISIONS, REQ-DELIVERY-OVERVIEW]
+    components: [cli, delivery, dashboard, reports]
+    relations: [cli_reads_delivery, dashboard_reads_reports]
+  - id: CAP-SPECIFICATION-EVOLUTION
+    name: Review and validate evolving specifications
+    requirements: [REQ-MILESTONE-SCOPE, REQ-SPEC-DRIFT]
+    components: [cli, reports, specificationChecks]
+    relations: [cli_selects_milestone, cli_checks_specification]
+tasks:
+  - id: TASK-MILESTONE-DECISIONS
+    capabilities: [CAP-MILESTONE-DELIVERY]
+    requirements: [REQ-MILESTONE-DECISIONS]
+    components: [cli, delivery]
+    relations: [cli_reads_delivery]
+    verifies: [SCN-MILESTONE-DECISIONS]
+    files: [src/cli.ts, src/delivery.ts, src/markdown.ts, src/schema.ts, scaffold/trace.config.yaml, test/delivery.test.ts]
+  - id: TASK-MILESTONE-SCOPE
+    capabilities: [CAP-SPECIFICATION-EVOLUTION]
+    requirements: [REQ-MILESTONE-SCOPE]
+    components: [cli, reports]
+    relations: [cli_selects_milestone]
+    verifies: [SCN-MILESTONE-SCOPE]
+    files: [src/project.ts, src/report.ts, test/milestone.test.ts]
+  - id: TASK-SPEC-DRIFT
+    capabilities: [CAP-SPECIFICATION-EVOLUTION]
+    requirements: [REQ-SPEC-DRIFT]
+    components: [cli, specificationChecks]
+    relations: [cli_checks_specification]
+    verifies: [SCN-SPEC-DRIFT]
+    files:
+      - src/ci.ts
+      - src/cli.ts
+      - src/drift.ts
+      - src/hooks.ts
+      - src/markdown.ts
+      - src/schema.ts
+      - scaffold/openspec/schemas/arch-driven/templates/trace.yaml
+      - test/drift.test.ts
+      - test/integrations.test.ts
+  - id: TASK-DELIVERY-OVERVIEW
+    capabilities: [CAP-MILESTONE-DELIVERY]
+    requirements: [REQ-DELIVERY-OVERVIEW]
+    components: [dashboard, reports]
+    relations: [dashboard_reads_reports]
+    verifies: [SCN-DELIVERY-OVERVIEW]
+    files:
+      - src/evidence.ts
+      - src/server.ts
+      - src/public/dashboard.css
+      - src/public/dashboard.html
+      - src/public/dashboard.js
+      - src/public/trace-inspector.css
+      - src/public/trace-inspector.js
+      - test/dashboard.test.ts
+      - test/integrations.test.ts
+      - README.md
+      - .github/workflows/ci.yml
+      - docs/architecture/model.c4
+      - package.json
+      - scripts/demo.mjs
+      - examples/library-pickup/README.md
+      - examples/library-pickup/trace.config.yaml
+      - scaffold/openspec/schemas/arch-driven/templates/proposal.md
+      - skills/project-trace/SKILL.md
+      - trace.config.yaml
+      - openspec/config.yaml
+      - openspec/changes/trace-delivery-intent/proposal.md
+      - openspec/changes/trace-delivery-intent/design.md
+      - openspec/changes/trace-delivery-intent/specs/milestone-delivery/spec.md
+      - openspec/changes/trace-delivery-intent/specs/specification-evolution/spec.md
+      - openspec/changes/trace-delivery-intent/tasks.md
+      - openspec/changes/trace-delivery-intent/trace.yaml
+tests:
+  - id: TEST-MILESTONE-DECISIONS
+    name: Verify approval and acceptance on their recorded revisions
+    kind: integration
+    command: [node, --test, test/delivery.test.ts]
+    verifies: [SCN-MILESTONE-DECISIONS]
+    relations: [cli_reads_delivery]
+    files: [test/delivery.test.ts]
+  - id: TEST-MILESTONE-SCOPE
+    name: Verify scope and evidence through a later proposal and archive
+    kind: integration
+    command: [node, --test, test/milestone.test.ts]
+    verifies: [SCN-MILESTONE-SCOPE]
+    relations: [cli_selects_milestone]
+    files: [test/milestone.test.ts]
+  - id: TEST-SPEC-DRIFT
+    name: Verify detection of unexplained published changes and permitted evolution
+    kind: integration
+    command: [node, --test, test/drift.test.ts]
+    verifies: [SCN-SPEC-DRIFT]
+    relations: [cli_checks_specification]
+    files: [test/drift.test.ts]
+  - id: TEST-DELIVERY-OVERVIEW
+    name: Inspect decisions, proposals and test evidence in the dashboard
+    kind: integration
+    command: [node, --test, test/dashboard.test.ts]
+    verifies: [SCN-DELIVERY-OVERVIEW]
+    files: [test/dashboard.test.ts]
+  - id: TEST-DASHBOARD-REPORT
+    name: Verify the dashboard API reads the selected milestone
+    kind: integration
+    command: [node, --test, --test-name-pattern, dashboard projections keep milestone, test/integrations.test.ts]
+    relations: [dashboard_reads_reports]
+    files: [test/integrations.test.ts]
