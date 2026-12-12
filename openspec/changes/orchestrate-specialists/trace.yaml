@@ -1,0 +1,41 @@
+change: orchestrate-specialists
+milestone: MVP
+capabilities:
+  - id: CAP-SKILL-HANDOFF
+    name: Coordinate specialist methods and check results
+    requirements: [REQ-SKILL-HANDOFF]
+    components: [cli, workflow, specialists, reports]
+    relations: [cli_tracks_specialists]
+tasks:
+  - id: TASK-SKILL-HANDOFF
+    requirements: [REQ-SKILL-HANDOFF]
+    capabilities: [CAP-SKILL-HANDOFF]
+    components: [cli, workflow, specialists]
+    relations: [cli_tracks_specialists]
+    verifies: [SCN-SKILL-ROUTE, SCN-SKILL-CHECK, SCN-SKILL-CHAIN]
+    files:
+      - src/cli.ts
+      - src/schema.ts
+      - src/project.ts
+      - src/workflow.ts
+      - src/skill-routing.ts
+      - src/skill-runs.ts
+      - test/skill-runs.test.ts
+      - skills/project-trace/SKILL.md
+      - README.md
+      - examples/library-pickup/README.md
+      - docs/architecture/model.c4
+      - scaffold/trace.config.yaml
+      - openspec/changes/orchestrate-specialists/design.md
+      - openspec/changes/orchestrate-specialists/proposal.md
+      - openspec/changes/orchestrate-specialists/specs/specialist-handoffs/spec.md
+      - openspec/changes/orchestrate-specialists/tasks.md
+      - openspec/changes/orchestrate-specialists/trace.yaml
+tests:
+  - id: TEST-SKILL-HANDOFF
+    name: Exercise role selection, checked outputs and cross-session handoffs
+    kind: integration
+    command: [node, --test, test/skill-runs.test.ts]
+    verifies: [SCN-SKILL-ROUTE, SCN-SKILL-CHECK, SCN-SKILL-CHAIN]
+    relations: [cli_tracks_specialists]
+    files: [test/skill-runs.test.ts]

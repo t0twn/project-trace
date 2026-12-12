@@ -65,6 +65,30 @@ cp "$materials/design.md" "$materials/architecture.md" "$materials/trace.yaml" "
 sed 's/\[x\]/[ ]/g' "$materials/tasks.md" > "$change/tasks.md"
 ```
 
+<a id="specialist-handoff"></a>
+### 可选演练 · 从领域建模到架构设计
+
+> “甲取消了，乙就一定能取书吗？先核对取书资格的定义，再检查这个规则由哪个模块负责。”
+
+在第 04 步的临时仓库里，Agent 可以按下面的顺序交接。示例假设当前会话能使用 `domain-modeling` 和 `codebase-design`。缺少哪一个就省略对应的 `--available-skill` 参数，按 Project Trace 内置方法完成同一项工作。
+
+```sh
+domain_run=$(pt skill start domain --milestone MVP --available-skill domain-modeling --json |
+  node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).id")
+cat GLOSSARY.md
+pt skill finish "$domain_run" --output domain:DOM-ELIGIBLE \
+  --summary "借出时无人可取。归还后，甲取消预约，乙仍在队列中才会取得资格。"
+design_run=$(pt skill start design --milestone MVP --from "$domain_run" \
+  --available-skill codebase-design --json |
+  node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).id")
+pt skill history --milestone MVP --json
+pt inspect relation cli_to_pickup
+pt skill finish "$design_run" --output component:pickup --output relation:cli_to_pickup \
+  --summary "取书规则模块负责决定资格，柜台调用该模块，无须自行推算队首和借出状态。"
+```
+
+设计环节从 `from.sources` 取得 `DOM-ELIGIBLE` 对应的文件和行号。可以用 `pt skill history --milestone MVP` 查看两次执行的关联。若交接前改动了文件，Project Trace 会拒绝使用旧结果，需要先在当前版本重新核对。演练不会改变任务进度或审批记录。
+
 ## 05 · Project Trace 校验引用和任务依赖
 
 > “先检查清单。现在能开始顺延功能吗？”

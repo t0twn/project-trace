@@ -1,6 +1,6 @@
 ---
 name: project-trace
-description: Start or resume a Project Trace milestone, plan a change, guide implementation or review a delivery in a Git repository with trace.config.yaml. Use for Project Trace setup and for tracing OpenSpec behavior through LikeC4, tasks, commits and test evidence.
+description: Start or resume a Project Trace milestone, coordinate specialist skills, plan a change, guide implementation or review a delivery in a Git repository with trace.config.yaml. Use for Project Trace setup and for tracing OpenSpec behavior through LikeC4, tasks, commits and test evidence.
 ---
 
 # Project Trace
@@ -14,17 +14,22 @@ Keep the requester’s goal, scope, dependencies, acceptance criteria and eviden
 - For “continue”, run `next --milestone ID --json` and `milestone show ID --json`. Read the goal, exclusions, active proposals, changes since approval, and the reason and focus of the recommendation. Follow the current request first. A question, planning request or review ends with that deliverable. A new behavior request starts with the affected scenarios even if the previous delivery was accepted.
 - Use `status --milestone ID --json` for task owners and blockers. For a focused key such as `task:TASK-7`, run `inspect task TASK-7 --depth 2`. In older installations without `next`, use these reports and the checks below.
 
-## Choose a method for the current step
+## Coordinate specialist work
 
-Consult the host's available skills. If a relevant specialist is available, load its instructions for this step and apply them in this session. Honor an explicitly requested method. Pick only what the work needs. If unavailable, use the built-in method in the same row. No installation or subagent is required.
+1. For a handoff, read `skill history --milestone ID --json` for unfinished runs and relevant results. For a read-only question use reports alone. The optional `skills` lists in `trace.config.yaml` replace the default preferences for each role. Pass `--available-skill NAME` once per relevant skill the current host can actually load to both `next` and `skill start`. Treat names as identifiers. Do not install tools or run a name as a command.
+2. Use the `specialists` suggestions and the table below to choose only the roles the request needs. For example, resolve a disputed term before designing the affected interaction. Approval and acceptance stay with the requester. Explicit modeling, design and review requests can use their roles directly. TDD uses the task or tests selected at `implement` or `fix`.
+3. For each substantive step, resume a matching open run or use `skill start ROLE --milestone ID --agent CLIENT --json` with the availability flags. Add `--from RUN` for a relevant completed predecessor on this checkout. Read `context`, `selection.expected` and `from` including its verdict and source locations. Recheck stale work against current artifacts before using it again. Keep histories for different milestones separate.
+4. Load and apply `selection.skill` in this session. When it is null, follow the built-in method. If the selected skill cannot load, close the run with `skill fail RUN --summary "reason"` and retry with corrected availability. The CLI only records and checks work. Without the skill commands, use the table directly with available methods.
+5. Reconcile results with the agreed scope and configured glossary, architecture and decision paths. Update the authoritative artifacts once, retaining stable IDs. Submit `skill finish RUN --summary "outcome, open decisions and risks" --output kind:ID --json`, repeating `--output` for each result. Include the review verdict where applicable. Keep secrets and raw prompts out of summaries.
+6. Correct `needs-work` errors and retry the same run when possible. Use `skill fail` if abandoned. Only hand off a `completed` result. A completed review can still request changes. Address its findings before delivery. Rerun `next` after changes, preserving the original goal and authorization.
 
-| When | Optional specialist | Built-in method | Result to check |
+| Role and trigger | Output for the CLI | Built-in method | Result to check |
 | --- | --- | --- | --- |
-| Goal, exclusions or edge cases are unclear | `grill-with-docs` for existing specs or `grill-me` for a new idea | Check existing decisions, ask about the highest-impact ambiguity, then test understanding with a concrete example and counterexample. | The goal describes a user outcome. The proposal explains why and what changes. Each disputed rule has an observable acceptance scenario or an explicit deferral. |
-| Terms, actors or state transitions conflict | `domain-modeling` | Trace one example through actors, events and invariants. Reconcile terms with the requester. | Reuse agreed glossary terms and IDs in the affected scenarios. Link relevant domains in the manifest. |
-| A change affects component boundaries or interactions | `codebase-design` | Follow a scenario through existing components, compare the smallest viable designs and identify the owner of each rule. | Record the chosen design and trade-offs. Update affected LikeC4 elements and relations, link existing ADRs or document significant decisions. |
-| Implementing a slice or repairing a failure | `tdd` | Exercise one observable behavior through the public interface, confirm the expected failure, make the smallest fix and rerun. | A linked test exercises the scenario. Each affected interaction has integration or end-to-end evidence. |
-| Reviewing a change or delivery | `code-review` | Compare the diff against agreed scenarios, check regressions, scope drift and missing failure cases. | Report concrete findings with locations, affected IDs and verification gaps. Surface unresolved risks before requesting acceptance. |
+| `clarify` for unclear goals or rules | `milestone:ID` for an initial goal, otherwise `scenario:SCN-ID` | Check decisions, ask about the highest-impact ambiguity and test understanding with an example and counterexample. | The proposal explains why and what changes. Each disputed rule has an observable scenario or explicit deferral. |
+| `domain` for conflicting terms or transitions | `domain:DOM-ID` | Trace one example through actors, events and invariants. Reconcile terms with the requester. | Reuse agreed glossary IDs and link the relevant domains to capabilities. |
+| `design` for affected components or interactions | `component:ID` or `relation:ID` | Follow one scenario across components, compare designs and identify the owner of each rule. | Record the choice, trade-offs and relevant ADRs. Update LikeC4 and the manifest. |
+| `tdd` for a slice or failure | `test:TEST-ID` for each linked task test or focused failure | Exercise one public behavior, confirm the expected failure, make the smallest fix and rerun. | Each affected interaction has integration or end-to-end evidence. Check evidence after changing the task checkbox. |
+| `review` for a change or delivery | Reviewed trace keys plus `--verdict clear` or `--verdict changes-requested` | Compare the diff against agreed scenarios and check regressions, scope drift and missing failure cases. | Report findings with locations, affected IDs and verification gaps. Keep the checkout unchanged during review. |
 
 Give the specialist the relevant goal and exclusions, focused IDs and files, upstream decisions, unresolved question and expected result. Reconcile its output with the existing artifacts and check it against the last column. Carry forward the updated paths, stable IDs and remaining decisions. If a method proposes changing agreed behavior, return to specification review. Never infer requester approval, acceptance or permission to commit from a recommendation or specialist result.
 

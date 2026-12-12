@@ -63,7 +63,33 @@ project-trace next --milestone MVP --json
 | `fix`, `verify`, `prepare` | Failing tests, absent or outdated evidence, or pending worktree changes. |
 | `review`, `accepted` | A clean locally verified revision ready for review, or a delivery with only its acceptance record added. Historical acceptance always refers to the recorded revision. |
 
-Project Trace sets the expected result and checks the artifacts. The agent chooses methods from the skills available in its session. For example, it can use `grill-me` for an ambiguous pickup rule, `domain-modeling` for conflicting terminology, `codebase-design` for the storage boundary, `tdd` for a failing handoff and `code-review` for the delivery diff. Each method has a built-in alternative in the shipped skill. The CLI never launches specialists. Check project-specific CI requirements separately before inviting acceptance.
+### Coordinate specialist skills
+
+Ask the agent to `$project-trace clarify pickup eligibility, then use the agreed term to review the design`. The agent loads the chosen methods in its session. Project Trace selects a method, passes context to the next role and checks the submitted trace keys. The CLI never installs or executes a skill name.
+
+To change the defaults, add the desired roles under `skills` in `trace.config.yaml`. Each list replaces the defaults for that role, in priority order. An empty list always selects the built-in method.
+
+```yaml
+skills:
+  design: [team-design, codebase-design]
+  review: []
+```
+
+Supply one `--available-skill NAME` per relevant method the host can load, for example `project-trace next --milestone MVP --available-skill team-design --json`. The `specialists` array contains suggestions for this stage. Pass the same availability flags to `skill start ROLE`. With no match, `selection.skill` is null and the installed Project Trace skill provides the method. Roles are optional. A decision stage needs no specialist.
+
+| Role | Default candidates | Required output |
+| --- | --- | --- |
+| `clarify` | `grill-me` then `grill-with-docs` for a missing goal, reversed for existing goals | A recorded goal and either the initial milestone key or a current scenario with a description |
+| `domain` | `domain-modeling` | A glossary term linked to a scoped capability |
+| `design` | `codebase-design` | A scoped LikeC4 component or interaction with a stable ID |
+| `tdd` | `tdd` | At `implement`, passing evidence for the focused task's tests. At `fix`, passing evidence for the reported failure being addressed |
+| `review` | `code-review` | Reviewed artifacts and `--verdict clear` or `--verdict changes-requested` on an unchanged checkout |
+
+Use `skill finish RUN --output kind:ID --summary "result"` after applying the method. Repeat `--output` for multiple artifacts. Failed checks return exit code 1 and `needs-work`. Correct the gaps and retry the same run, or use `skill fail RUN --summary "reason"` to close it. Completed and failed runs are immutable. A completed review may still request changes.
+
+Pass a completed run ID to `skill start ROLE --from RUN`. Project Trace checks milestone, HEAD, working tree and evidence again before passing the summary, verdict, trace keys and source locations to the new run. See the [two-skill library example](examples/library-pickup/README.md#specialist-handoff).
+
+`skill history --milestone MVP --json` reads local records in `.project-trace/skills/`, including failed checks and retries. The `current` flag compares the recorded snapshot with this checkout. Keep summaries free of credentials and private prompts. The agent reports which skill it applied. Project Trace checks trace links and evidence, leaving the quality of the decisions to the reviewer. Runs never confer approval or acceptance. Check project-specific CI requirements before delivery.
 
 ### Library pickup, from a reader's request to acceptance
 
@@ -112,6 +138,7 @@ The verification states describe the current checkout. The accepted revision and
 | Cross-tool links and test commands | Each change's `trace.yaml` |
 | Submitted code | Git history reachable from HEAD |
 | Agent activity and verification | Local records under `.project-trace/` |
+| Specialist selections, submissions and handoffs | Local records under `.project-trace/skills/` |
 
 Add standalone `<!-- id: REQ-001 -->` and `<!-- id: SCN-001 -->` comments immediately after the corresponding headings. Use globally unique task and test IDs. Keep IDs stable when titles change. Active and canonical requirements and scenarios need valid ID comments to pass validation and CI. A pure OpenSpec rename uses the standard FROM/TO pair and retains the original requirement ID, scenarios and test links. A task line looks like `- [ ] 1.1 TASK-001 Implement and verify the first slice`. LikeC4 elements use their fully qualified element names by default and can override them with `metadata { traceId 'CMP-001' }`. Give relationships their own `traceId` metadata. Glossary headings can use `<!-- id: DOM-001 -->`, and ADR filenames can start with a number or `ADR-001`.
 

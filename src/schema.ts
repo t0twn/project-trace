@@ -14,6 +14,12 @@ const path = z.string().min(1).refine(value => !isAbsolute(value) &&
   !value.split(/[\\/]/).includes('..') && !value.includes('\\') && !value.includes('\0'),
   'Expected a project-relative path')
 const ids = z.array(id).default([])
+export const skillRole = z.enum(['clarify', 'domain', 'design', 'tdd', 'review'])
+export type SkillRole = z.infer<typeof skillRole>
+export const skillName = z.string().max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_.-]*)?$/)
+const candidates = z.array(skillName.refine(value => value.split(':').at(-1) !== 'project-trace',
+  'Project Trace cannot route to itself')).refine(names => new Set(names).size === names.length,
+  'Duplicate skill name')
 
 export const milestoneDecisionSchema = z.strictObject({
   kind: z.enum(['approved', 'accepted']),
@@ -39,6 +45,7 @@ export const configSchema = z.strictObject({
   version: z.literal(1),
   architecture: path.default('docs/architecture'),
   likec4_project: id.optional(),
+  skills: z.partialRecord(skillRole, candidates).optional(),
   milestones: z.record(id, milestoneSchema).default({ MVP: 'Minimum viable product' }),
   glossary: path.default('GLOSSARY.md'),
   decisions: path.default('docs/adr'),

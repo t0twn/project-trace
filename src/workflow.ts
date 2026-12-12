@@ -5,6 +5,7 @@ import { formatSource } from './graph.ts'
 import type { Project } from './project.ts'
 import { buildReport } from './report.ts'
 import { configSchema, parseYaml, readConfig } from './schema.ts'
+import { suggestedMethods } from './skill-routing.ts'
 
 // Recording acceptance changes the config and often HEAD. Recognize that edit
 // alone, without treating the accepted evidence as a fresh test run.
@@ -20,7 +21,7 @@ async function onlyAcceptanceAdded(root: string, id: string, commit: string) {
   return last?.kind === 'accepted' && last.commit === commit && isDeepStrictEqual(before, current)
 }
 
-export async function nextStep(project: Project, selected?: string) {
+export async function nextStep(project: Project, selected?: string, available: string[] = []) {
   const ids = project.graph.of('milestone').map(node => node.id)
   if (!selected && ids.length !== 1) {
     throw new Error(ids.length ? 'Choose --milestone ID from ' + ids.join(', ') : 'Define a milestone in trace.config.yaml')
@@ -33,7 +34,8 @@ export async function nextStep(project: Project, selected?: string) {
     milestone: id, goal: scope.goal ?? null, snapshot: report.snapshot,
     approvedRevision: scope.approved?.commit ?? null, acceptedRevision: scope.accepted?.commit ?? null,
     activeChanges: scope.changes.filter(change => !change.archived).map(change => change.id),
-    stage, reason, action, focus,
+    stage, reason, action, focus, outOfScope: scope.outOfScope,
+    specialists: suggestedMethods(project.config, stage, available),
   })
 
   const errors = project.graph.issues.filter(issue => issue.severity === 'error').map(issue =>

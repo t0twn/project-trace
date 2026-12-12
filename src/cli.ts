@@ -11,7 +11,7 @@ import { architectureDiagram, dependencyDiagram, inspect, syncProject } from './
 import { loadProject } from './project.ts'
 import type { Project } from './project.ts'
 import { buildReport, milestoneScope } from './report.ts'
-import { configSchema, traceSchema } from './schema.ts'
+import { configSchema, skillName, skillRole, traceSchema } from './schema.ts'
 import { serve } from './server.ts'
 import { z } from 'zod'
 import { agentSessions, clients, recordHook } from './agents.ts'
@@ -24,6 +24,8 @@ import { matrix, matrixCsv } from './matrix.ts'
 import { changesSinceApproval, delivery, milestoneFailures, recordMilestoneDecision } from './delivery.ts'
 import { checkSpecDrift } from './drift.ts'
 import { nextStep } from './workflow.ts'
+import { finishSkill, skillHistory, startSkill, verdict } from './skill-runs.ts'
+import type { SkillRun } from './skill-runs.ts'
 
 const help = `Usage: project-trace [-C directory] <command> [options]
 
@@ -35,8 +37,16 @@ const help = `Usage: project-trace [-C directory] <command> [options]
                        Rebuild the local index and diagrams
   status [--milestone ID]
                        Show task, architecture and evidence state
-  next [--milestone ID]
-                       Recommend a next step without changing the project
+  next [--milestone ID] [--available-skill NAME ...]
+                       Recommend a step and available methods without writing
+  skill start ROLE [--milestone ID] [--available-skill NAME ...] [--from RUN] [--agent NAME]
+                       Begin a clarify, domain, design, tdd or review run
+  skill finish RUN --summary TEXT --output kind:ID [--output kind:ID ...]
+                       Check results. Reviews need --verdict clear|changes-requested
+  skill fail RUN --summary TEXT
+                       Close an unsuccessful run
+  skill history [--milestone ID]
+                       Read local runs and results across sessions
   milestone show ID    Read the goal, decisions and current progress
   milestone approve|accept ID --by NAME
                        Record goal approval or delivery acceptance for this revision
@@ -79,6 +89,11 @@ const options = {
   version: { type: 'boolean' },
   'no-commit': { type: 'boolean' },
   skill: { type: 'string' },
+  'available-skill': { type: 'string', multiple: true },
+  from: { type: 'string' },
+  summary: { type: 'string' },
+  output: { type: 'string', multiple: true },
+  verdict: { type: 'string' },
   strict: { type: 'boolean' },
   milestone: { type: 'string' },
   depth: { type: 'string' },
@@ -108,7 +123,7 @@ const commands: Record<string, Array<keyof typeof options>> = {
   validate: ['strict', 'base', 'json'],
   sync: ['milestone', 'json'],
   status: ['milestone', 'json'],
-  next: ['milestone', 'json'],
+  next: ['milestone', 'available-skill', 'json'],
   milestone: ['by', 'json'],
   inspect: ['depth', 'json'],
   coverage: ['milestone', 'check', 'json'],
@@ -124,6 +139,23 @@ const commands: Record<string, Array<keyof typeof options>> = {
   verify: ['test', 'change', 'milestone', 'json'],
   schema: [],
   serve: ['port'],
+}
+
+const skillCommands: typeof commands = {
+  start: ['milestone', 'available-skill', 'agent', 'from', 'json'],
+  finish: ['summary', 'output', 'verdict', 'json'],
+  fail: ['summary', 'json'],
+  history: ['milestone', 'json'],
+}
+
+function describeRun(run: SkillRun) {
+  const { id, milestone, selection, status, context, from, result } = run
+  return [
+    `${id} · ${milestone} · ${selection.role} · ${selection.skill ?? 'built-in'} · ${status}`,
+    context.goal, ...context.focus,
+    ...(from ? [`From ${from.id} · ${from.summary}`, from.verdict, ...from.outputs] : []),
+    ...(result ? [result.summary, result.verdict, ...result.outputs, ...result.errors] : [selection.expected]),
+  ].filter(Boolean).join('\n')
 }
 
 function showIssues(project: Project, json = false) {
@@ -163,14 +195,19 @@ async function main() {
     console.log(help)
     return 0
   }
-  const allowed = Object.hasOwn(commands, command) ? commands[command] : undefined
+  const table = command === 'skill' ? skillCommands : commands
+  const operation = command === 'skill' ? args[0] : command
+  const allowed = Object.hasOwn(table, operation) ? table[operation] : undefined
+  if (command === 'skill' && (!allowed || args.length !== (args[0] === 'history' ? 1 : 2))) {
+    throw new Error('Usage: skill start ROLE, skill finish RUN, skill fail RUN or skill history')
+  }
   if (!allowed) throw new Error(`Unknown command ${command}; see --help`)
   for (const option of Object.keys(values) as Array<keyof typeof options>) {
     if (option !== 'directory' && !allowed.includes(option)) throw new Error(`--${option} is unavailable for ${command}`)
   }
   const cwd = resolve(values.directory || '.')
   const print = (data: unknown, text: () => string) => console.log(values.json ? JSON.stringify(data, null, 2) : text())
-  const counts: Record<string, number> = { init: 1, inspect: 2, task: 2, schema: 1, ci: 2, milestone: 2 }
+  const counts: Record<string, number> = { init: 1, inspect: 2, task: 2, schema: 1, ci: 2, milestone: 2, skill: 2 }
   if (!['commit', 'hook'].includes(command) && args.length > (counts[command] ?? 0)) {
     throw new Error(`Unexpected arguments to ${command}`)
   }
@@ -233,6 +270,12 @@ async function main() {
     await watch(root, { seconds, github: values.github, workflow: values.workflow })
     return 0
   }
+  if (command === 'skill' && operation === 'history') {
+    const runs = await skillHistory(root, values.milestone)
+    print(runs, () => runs.map(run => `${run.current ? 'current' : 'historical'} · ${describeRun(run)}`).join('\n\n') ||
+      'No skill runs recorded.')
+    return 0
+  }
   const ciOperation = command === 'ci' ? args[0] : undefined
   const ciRun = ciOperation === 'run'
   const verificationBase = command === 'verify' || ciRun ? await snapshot(root) : undefined
@@ -247,12 +290,27 @@ async function main() {
     print({ valid, issues: project.graph.issues }, () => valid ? 'Trace is valid.' : 'Trace validation failed.')
     return valid ? 0 : 1
   }
-  if (command === 'next') {
-    const step = await nextStep(project, values.milestone)
+  if (command === 'skill' || command === 'next') {
+    const available = z.array(skillName).parse(values['available-skill'] ?? [])
+    if (command === 'skill') {
+      const [action, target] = args
+      const run = action === 'start'
+        ? await startSkill(project, skillRole.parse(target), {
+          milestone: values.milestone, available, from: values.from, agent: values.agent,
+        })
+        : await finishSkill(project, target, {
+          summary: values.summary ?? '', outputs: [...new Set(values.output)],
+          verdict: verdict.optional().parse(values.verdict),
+        }, action === 'fail')
+      print(run, () => describeRun(run))
+      return run.status === 'needs-work' ? 1 : 0
+    }
+    const step = await nextStep(project, values.milestone, available)
     print(step, () => [
       `${step.milestone} · ${step.stage} · ${step.reason}`,
       ...step.focus.map(item => '  ' + item),
       step.action,
+      ...step.specialists.map(method => `${method.role} · ${method.skill ?? 'built-in'} · ${method.expected}`),
     ].join('\n'))
     return step.stage === 'repair' ? 1 : 0
   }

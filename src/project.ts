@@ -8,7 +8,7 @@ import { readCommits } from './git.ts'
 import { readNotes, readSpec, readTasks } from './markdown.ts'
 import type { Requirement, RequirementRename } from './markdown.ts'
 import { changeId, portablePath, readConfig, readYaml, traceSchema } from './schema.ts'
-import type { TestDefinition, Trace } from './schema.ts'
+import type { Config, TestDefinition, Trace } from './schema.ts'
 
 type Change = {
   id: string; folder: string; source: Source; archived: boolean; trace?: Trace; requirements: Requirement[]
@@ -17,6 +17,7 @@ type Change = {
 }
 export type Project = {
   root: string
+  config: Config
   graph: Graph
   tests: Map<Key, TestDefinition>
   changes: Map<string, Change>
@@ -383,7 +384,7 @@ export async function loadProject(root: string, options: { history?: boolean } =
 
   function assemble(excludedDrafts = new Set<Change>()) {
     const graph = copyGraph(base)
-    const scoped: Project = { root, graph, architecture, forMilestone,
+    const scoped: Project = { root, config, graph, architecture, forMilestone,
       tests: new Map(), changes: new Map(), activeScenarioOwner: new Map() }
     applyActiveChanges(scoped, canonical, active.filter(change => !excludedDrafts.has(change)))
     for (const change of archived) {

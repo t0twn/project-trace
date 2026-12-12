@@ -1,5 +1,9 @@
 version: 1
 architecture: docs/architecture
+# Optional specialist preferences in priority order. An empty list selects the built-in method.
+# skills:
+#   design: [team-design, codebase-design]
+#   review: []
 milestones:
   MVP:
     title: Minimum viable product
