@@ -41,6 +41,30 @@ To install the CLI from this checkout, run `npm pack`, then `npm install -g ./pr
 
 ## Change workflow
 
+### Resume a milestone with the Project Trace skill
+
+After `init --skill codex`, ask the agent to `$project-trace continue MVP` or `$project-trace review the pickup change without editing files`. Keep the CLI available to the agent. Codex gets the [workflow skill](skills/project-trace/SKILL.md) under `.agents/skills/project-trace/` and `--skill claude` installs it under `.claude/skills/project-trace/`. Existing files are preserved on reinitialization. Compare and merge the bundled `SKILL.md` when updating a customized installation.
+
+To see the same recommendation directly, run
+
+```sh
+project-trace next --milestone MVP
+project-trace next --milestone MVP --json
+```
+
+`next` reads the current checkout without starting a task, running tests or recording a decision. With a single configured milestone you can omit `--milestone`. The JSON includes the snapshot, goal, active changes, approval and acceptance revisions, a `stage`, its `reason`, suggested `action` and `focus` items. For example, `implement` with `task:TASK-HANDOFF` points to `project-trace inspect task TASK-HANDOFF --depth 2`. Run `next` again after updating the relevant artifacts.
+
+| Stage | What to resolve |
+| --- | --- |
+| `repair` | Trace errors or unavailable decision history. Read the diagnostics in `focus`. |
+| `clarify`, `specify`, `plan` | Missing outcome, scenarios, required task links or executable tests. |
+| `approve` | A pending goal decision or a change to approved behavior. Review the committed scope with the requester. |
+| `implement`, `link`, `blocked` | An actionable task, a checked task awaiting a linked commit, or dependencies and archived work that need attention. |
+| `fix`, `verify`, `prepare` | Failing tests, absent or outdated evidence, or pending worktree changes. |
+| `review`, `accepted` | A clean locally verified revision ready for review, or a delivery with only its acceptance record added. Historical acceptance always refers to the recorded revision. |
+
+Project Trace sets the expected result and checks the artifacts. The agent chooses methods from the skills available in its session. For example, it can use `grill-me` for an ambiguous pickup rule, `domain-modeling` for conflicting terminology, `codebase-design` for the storage boundary, `tdd` for a failing handoff and `code-review` for the delivery diff. Each method has a built-in alternative in the shipped skill. The CLI never launches specialists. Check project-specific CI requirements separately before inviting acceptance.
+
 ### Library pickup, from a reader's request to acceptance
 
 Two readers reserve the same borrowed copy. When it comes back, only the first reader can collect it. If that reader cancels, the second reader should be able to collect it immediately. The reader confirms this rule and tries the delivered revision. The developer or AI agent implements it and runs Project Trace to gather the test evidence.
@@ -55,7 +79,7 @@ Two readers reserve the same borrowed copy. When it comes back, only the first r
 4. Check off completed work, stage the intended paths and run `project-trace commit -m "feat: pass pickup to the next reader" --task TASK-HANDOFF`. The commit includes its `Change`, `Task` and derived `Requirement` trailers. A regular Git commit with those trailers is also indexed.
 5. Run `project-trace verify --milestone MVP`, `project-trace coverage --milestone MVP --check` and `project-trace status --milestone MVP`. After OpenSpec sync and archive, run verification again on the resulting checkout.
 
-The shipped workflow skill can be used for requirements, glossary and ADR handoff, vertical task slices, and test-driven implementation. If you use Matt Pocock's local tickets, link the Markdown paths from `tasks[].tickets` in the change manifest. OpenSpec retains the task checklist and its completion state. The CLI executes verification and records evidence. The agent diagnoses and repairs defects.
+If you use Matt Pocock's local tickets, link the Markdown paths from `tasks[].tickets` in the change manifest. OpenSpec retains the task checklist and its completion state. The CLI executes verification and records evidence. The agent diagnoses and repairs defects.
 
 ### Confirm a goal and accept a delivery
 

@@ -23,6 +23,7 @@ import { watch } from './watch.ts'
 import { matrix, matrixCsv } from './matrix.ts'
 import { changesSinceApproval, delivery, milestoneFailures, recordMilestoneDecision } from './delivery.ts'
 import { checkSpecDrift } from './drift.ts'
+import { nextStep } from './workflow.ts'
 
 const help = `Usage: project-trace [-C directory] <command> [options]
 
@@ -34,6 +35,8 @@ const help = `Usage: project-trace [-C directory] <command> [options]
                        Rebuild the local index and diagrams
   status [--milestone ID]
                        Show task, architecture and evidence state
+  next [--milestone ID]
+                       Recommend a next step without changing the project
   milestone show ID    Read the goal, decisions and current progress
   milestone approve|accept ID --by NAME
                        Record goal approval or delivery acceptance for this revision
@@ -105,6 +108,7 @@ const commands: Record<string, Array<keyof typeof options>> = {
   validate: ['strict', 'base', 'json'],
   sync: ['milestone', 'json'],
   status: ['milestone', 'json'],
+  next: ['milestone', 'json'],
   milestone: ['by', 'json'],
   inspect: ['depth', 'json'],
   coverage: ['milestone', 'check', 'json'],
@@ -242,6 +246,15 @@ async function main() {
     const valid = values.strict ? !project.graph.issues.length : !hasErrors(project)
     print({ valid, issues: project.graph.issues }, () => valid ? 'Trace is valid.' : 'Trace validation failed.')
     return valid ? 0 : 1
+  }
+  if (command === 'next') {
+    const step = await nextStep(project, values.milestone)
+    print(step, () => [
+      `${step.milestone} · ${step.stage} · ${step.reason}`,
+      ...step.focus.map(item => '  ' + item),
+      step.action,
+    ].join('\n'))
+    return step.stage === 'repair' ? 1 : 0
   }
   if (command === 'milestone') {
     const [operation, id] = args

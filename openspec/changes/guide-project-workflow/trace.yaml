@@ -1,0 +1,35 @@
+change: guide-project-workflow
+milestone: MVP
+capabilities:
+  - id: CAP-WORKFLOW
+    name: Guide the next milestone action
+    requirements: [REQ-WORKFLOW]
+    components: [cli, workflow, reports, delivery]
+    relations: [cli_guides_workflow]
+tasks:
+  - id: TASK-WORKFLOW
+    capabilities: [CAP-WORKFLOW]
+    requirements: [REQ-WORKFLOW]
+    components: [cli, workflow]
+    relations: [cli_guides_workflow]
+    verifies: [SCN-WORKFLOW-RESUME, SCN-WORKFLOW-REVIEW, SCN-WORKFLOW-FALLBACK]
+    files:
+      - src/cli.ts
+      - src/workflow.ts
+      - skills/project-trace/SKILL.md
+      - test/workflow.test.ts
+      - README.md
+      - docs/architecture/model.c4
+      - openspec/changes/guide-project-workflow/proposal.md
+      - openspec/changes/guide-project-workflow/design.md
+      - openspec/changes/guide-project-workflow/tasks.md
+      - openspec/changes/guide-project-workflow/specs/workflow-guidance/spec.md
+      - openspec/changes/guide-project-workflow/trace.yaml
+tests:
+  - id: TEST-WORKFLOW
+    name: Resume work in temporary repositories with the installed skill and CLI
+    kind: integration
+    command: [node, --test, test/workflow.test.ts]
+    verifies: [SCN-WORKFLOW-RESUME, SCN-WORKFLOW-REVIEW, SCN-WORKFLOW-FALLBACK]
+    relations: [cli_guides_workflow]
+    files: [test/workflow.test.ts]

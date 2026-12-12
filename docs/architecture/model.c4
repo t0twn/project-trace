@@ -4,11 +4,17 @@ specification {
 
 model {
   cli = component 'Project Trace CLI'
+  workflow = component 'Milestone workflow guidance'
   delivery = component 'Goals and milestone decisions'
   reports = component 'Trace graph and reports'
   specificationChecks = component 'Specification changes'
   dashboard = component 'Delivery dashboard'
 
+  cli -> workflow 'Requests a next step from milestone evidence' {
+    metadata {
+      traceId 'cli_guides_workflow'
+    }
+  }
   cli -> delivery 'Reads the milestone and records explicit decisions' {
     metadata {
       traceId 'cli_reads_delivery'
