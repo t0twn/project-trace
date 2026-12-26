@@ -1,0 +1,29 @@
+change: observe-milestone-events
+milestone: M15
+capabilities:
+  - id: CAP-M15-EVENTS
+    name: Notify observers of milestone changes
+    requirements: [REQ-M15-EVENTS]
+    components: [cli, snapshots, notifications]
+    relations: [events_read_snapshots]
+tasks:
+  - id: TASK-M15-EVENTS
+    requirements: [REQ-M15-EVENTS]
+    capabilities: [CAP-M15-EVENTS]
+    components: [cli, snapshots, notifications]
+    relations: [events_read_snapshots]
+    verifies: [SCN-M15-EVENTS-1, SCN-M15-EVENTS-2]
+    files:
+      - src/cli.ts
+      - src/events.ts
+      - test/events.test.ts
+      - docs/events.md
+      - README.md
+tests:
+  - id: TEST-M15-EVENTS
+    name: Notify observers of milestone changes through the CLI
+    kind: integration
+    command: [node, --test, test/events.test.ts]
+    relations: [events_read_snapshots]
+    verifies: [SCN-M15-EVENTS-1, SCN-M15-EVENTS-2]
+    files: [test/events.test.ts]

@@ -23,6 +23,7 @@ import { watch } from './watch.ts'
 import { matrix, matrixCsv } from './matrix.ts'
 import { changesSinceApproval, delivery, milestoneFailures, recordMilestoneDecision } from './delivery.ts'
 import { checkSpecDrift } from './drift.ts'
+import { observeMilestone } from './events.ts'
 import { milestoneSnapshot } from './snapshot.ts'
 import { nextStep } from './workflow.ts'
 import { finishSkill, skillHistory, startSkill, verdict } from './skill-runs.ts'
@@ -40,6 +41,8 @@ const help = `Usage: project-trace [-C directory] <command> [options]
                        Show task, architecture and evidence state
   snapshot --milestone ID [--since CURSOR] [--json]
                        Read status, delivery, next step and skill history together
+  events --milestone ID [--since CURSOR] [--interval SECONDS] [--once] [--json]
+                       Emit a read-only notification whenever the snapshot changes
   next [--milestone ID] [--available-skill NAME ...]
                        Recommend a step and available methods without writing
   skill start ROLE [--milestone ID] [--available-skill NAME ...] [--from RUN] [--agent NAME]
@@ -100,6 +103,7 @@ const options = {
   strict: { type: 'boolean' },
   milestone: { type: 'string' },
   since: { type: 'string' },
+  once: { type: 'boolean' },
   depth: { type: 'string' },
   check: { type: 'boolean' },
   view: { type: 'string' },
@@ -128,6 +132,7 @@ const commands: Record<string, Array<keyof typeof options>> = {
   sync: ['milestone', 'json'],
   status: ['milestone', 'json'],
   snapshot: ['milestone', 'since', 'json'],
+  events: ['milestone', 'since', 'interval', 'once', 'json'],
   next: ['milestone', 'available-skill', 'json'],
   milestone: ['by', 'json'],
   inspect: ['depth', 'json'],
@@ -264,6 +269,12 @@ async function main() {
   }
   if (!await exists(join(root, 'trace.config.yaml'))) {
     throw new Error('Project Trace is not initialized here. Run project-trace init --no-commit at the Git root.')
+  }
+  if (command === 'events') {
+    const seconds = integer(values.interval, 5, 3600, '--interval')
+    if (!seconds) throw new Error('events needs a positive interval')
+    return observeMilestone(root, { milestone: values.milestone, since: values.since, seconds,
+      once: values.once, json: values.json })
   }
   if (command === 'snapshot') {
     const result = await milestoneSnapshot(root, values.milestone, values.since)
