@@ -14,3 +14,6 @@ milestones:
   M15:
     title: Notify observers of milestone changes
     goal: Refresh a consumer when engineering evidence changes without requiring a new commit.
+  M18:
+    title: Check the snapshot consumer contract
+    goal: Check that a reading client can distinguish engineering evidence and delivery decisions in an existing repository.

@@ -53,6 +53,12 @@ model {
       traceId 'events_read_snapshots'
     }
   }
+  consumers = component 'Consumer compatibility checks'
+  consumers -> cli 'Checks reports, milestone cursors and decisions' {
+    metadata {
+      traceId 'consumers_compare_reports'
+    }
+  }
 }
 
 views {

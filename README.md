@@ -146,7 +146,7 @@ The [trace template](scaffold/openspec/schemas/arch-driven/templates/trace.yaml)
 
 ## Read the project
 
-For read-only integrations, use [milestone snapshots](docs/snapshot.md) to read the graph, decisions, workflow and skills together with a conditional cursor. [Milestone events](docs/events.md) notify a consumer when the selected snapshot changes.
+For read-only integrations, use [milestone snapshots](docs/snapshot.md) to read the graph, decisions, workflow and skills together with a conditional cursor. [Milestone events](docs/events.md) notify a consumer when the selected snapshot changes. Run the [read-only consumer check](docs/consumer-check.md) to compare the integration with native reports.
 
 ```sh
 project-trace status --milestone MVP

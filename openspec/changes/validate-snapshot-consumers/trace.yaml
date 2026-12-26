@@ -1,0 +1,28 @@
+change: validate-snapshot-consumers
+milestone: M18
+capabilities:
+  - id: CAP-M18-CONSUMERS
+    name: Check the snapshot consumer contract
+    requirements: [REQ-M18-CONSUMERS]
+    components: [cli, snapshots, notifications, consumers]
+    relations: [consumers_compare_reports]
+tasks:
+  - id: TASK-M18-CONSUMERS
+    requirements: [REQ-M18-CONSUMERS]
+    capabilities: [CAP-M18-CONSUMERS]
+    components: [cli, snapshots, notifications, consumers]
+    relations: [consumers_compare_reports]
+    verifies: [SCN-M18-CONSUMERS-1, SCN-M18-CONSUMERS-2]
+    files:
+      - scripts/check-snapshot-consumer.mjs
+      - test/snapshot-consumer.test.ts
+      - docs/consumer-check.md
+      - README.md
+tests:
+  - id: TEST-M18-CONSUMERS
+    name: Check the snapshot consumer contract through the CLI
+    kind: integration
+    command: [node, --test, test/snapshot-consumer.test.ts]
+    relations: [consumers_compare_reports]
+    verifies: [SCN-M18-CONSUMERS-1, SCN-M18-CONSUMERS-2]
+    files: [test/snapshot-consumer.test.ts]
