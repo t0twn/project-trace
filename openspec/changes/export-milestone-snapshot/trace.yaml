@@ -1,0 +1,32 @@
+change: export-milestone-snapshot
+milestone: M14
+capabilities:
+  - id: CAP-M14-SNAPSHOT
+    name: Export a consistent milestone snapshot
+    requirements: [REQ-M14-SNAPSHOT]
+    components: [cli, reports, workflow, delivery, specialists, snapshots]
+    relations: [cli_exports_snapshot]
+tasks:
+  - id: TASK-M14-SNAPSHOT
+    requirements: [REQ-M14-SNAPSHOT]
+    capabilities: [CAP-M14-SNAPSHOT]
+    components: [cli, reports, workflow, delivery, specialists, snapshots]
+    relations: [cli_exports_snapshot]
+    verifies: [SCN-M14-SNAPSHOT-1, SCN-M14-SNAPSHOT-2, SCN-M14-SNAPSHOT-3]
+    files:
+      - src/cli.ts
+      - src/project.ts
+      - src/workflow.ts
+      - src/snapshot.ts
+      - test/snapshot-fixture.ts
+      - test/snapshot.test.ts
+      - docs/snapshot.md
+      - README.md
+tests:
+  - id: TEST-M14-SNAPSHOT
+    name: Export a consistent milestone snapshot through the CLI
+    kind: integration
+    command: [node, --test, test/snapshot.test.ts]
+    relations: [cli_exports_snapshot]
+    verifies: [SCN-M14-SNAPSHOT-1, SCN-M14-SNAPSHOT-2, SCN-M14-SNAPSHOT-3]
+    files: [test/snapshot.test.ts]

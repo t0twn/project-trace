@@ -23,6 +23,7 @@ import { watch } from './watch.ts'
 import { matrix, matrixCsv } from './matrix.ts'
 import { changesSinceApproval, delivery, milestoneFailures, recordMilestoneDecision } from './delivery.ts'
 import { checkSpecDrift } from './drift.ts'
+import { milestoneSnapshot } from './snapshot.ts'
 import { nextStep } from './workflow.ts'
 import { finishSkill, skillHistory, startSkill, verdict } from './skill-runs.ts'
 import type { SkillRun } from './skill-runs.ts'
@@ -37,6 +38,8 @@ const help = `Usage: project-trace [-C directory] <command> [options]
                        Rebuild the local index and diagrams
   status [--milestone ID]
                        Show task, architecture and evidence state
+  snapshot --milestone ID [--since CURSOR] [--json]
+                       Read status, delivery, next step and skill history together
   next [--milestone ID] [--available-skill NAME ...]
                        Recommend a step and available methods without writing
   skill start ROLE [--milestone ID] [--available-skill NAME ...] [--from RUN] [--agent NAME]
@@ -96,6 +99,7 @@ const options = {
   verdict: { type: 'string' },
   strict: { type: 'boolean' },
   milestone: { type: 'string' },
+  since: { type: 'string' },
   depth: { type: 'string' },
   check: { type: 'boolean' },
   view: { type: 'string' },
@@ -123,6 +127,7 @@ const commands: Record<string, Array<keyof typeof options>> = {
   validate: ['strict', 'base', 'json'],
   sync: ['milestone', 'json'],
   status: ['milestone', 'json'],
+  snapshot: ['milestone', 'since', 'json'],
   next: ['milestone', 'available-skill', 'json'],
   milestone: ['by', 'json'],
   inspect: ['depth', 'json'],
@@ -259,6 +264,11 @@ async function main() {
   }
   if (!await exists(join(root, 'trace.config.yaml'))) {
     throw new Error('Project Trace is not initialized here. Run project-trace init --no-commit at the Git root.')
+  }
+  if (command === 'snapshot') {
+    const result = await milestoneSnapshot(root, values.milestone, values.since)
+    print(result, () => [result.milestone, result.changed ? result.next.stage : 'unchanged', result.cursor].join(' · '))
+    return Math.max(...Object.values(result.exit_codes))
   }
   if (command === 'serve') {
     await serve(root, integer(values.port, 4173, 65535, '--port'))

@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { readArchitecture } from './architecture.ts'
 import { exists, entries, isMissing, listFiles } from './files.ts'
@@ -342,9 +342,12 @@ function copyGraph(base: Graph) {
   return graph
 }
 
-export async function loadProject(root: string, options: { history?: boolean } = {}): Promise<Project> {
+export async function loadProject(root: string, options: { history?: boolean; readOnly?: boolean } = {}): Promise<Project> {
   const base = new Graph()
   const config = await readConfig(root)
+  if (options.readOnly && resolve(root, config.architecture) === resolve(root)) {
+    throw new Error('Read-only snapshots require a LikeC4 subdirectory; a root model would write Git cache files')
+  }
   for (const [id, milestone] of Object.entries(config.milestones)) {
     const title = typeof milestone === 'string' ? milestone : milestone.title
     base.add('milestone', id, title, { source: { path: 'trace.config.yaml' } })

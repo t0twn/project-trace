@@ -146,6 +146,8 @@ The [trace template](scaffold/openspec/schemas/arch-driven/templates/trace.yaml)
 
 ## Read the project
 
+For read-only integrations, use [milestone snapshots](docs/snapshot.md) to read the graph, decisions, workflow and skills together with a conditional cursor.
+
 ```sh
 project-trace status --milestone MVP
 project-trace milestone show MVP

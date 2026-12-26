@@ -41,6 +41,12 @@ model {
       traceId 'dashboard_reads_reports'
     }
   }
+  snapshots = component 'Read-only milestone snapshots'
+  cli -> snapshots 'Requests a scoped report and conditional cursor' {
+    metadata {
+      traceId 'cli_exports_snapshot'
+    }
+  }
 }
 
 views {

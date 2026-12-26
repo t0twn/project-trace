@@ -3,6 +3,7 @@ import { changesSinceApproval, delivery, milestoneFailures } from './delivery.ts
 import { git, splitPaths } from './git.ts'
 import { formatSource } from './graph.ts'
 import type { Project } from './project.ts'
+import type { Report } from './report.ts'
 import { buildReport } from './report.ts'
 import { configSchema, parseYaml, readConfig } from './schema.ts'
 import { suggestedMethods } from './skill-routing.ts'
@@ -28,7 +29,15 @@ export async function nextStep(project: Project, selected?: string, available: s
   }
   const id = selected ?? ids[0]
   const report = await buildReport(project, id)
-  const { milestones: [scope], diagnostics } = await delivery(project, () => report, id)
+  return nextForReport(project, report, await delivery(project, () => report, id), available)
+}
+
+// Both the CLI and snapshot consumers use the exact same decision logic.
+export async function nextForReport(project: Project, report: Report,
+  overview: Awaited<ReturnType<typeof delivery>>, available: string[] = []) {
+  const { milestones: [scope], diagnostics } = overview
+  const id = report.milestone
+  if (!scope || !id || scope.id !== id) throw new Error('Expected a report and delivery for the same milestone')
   const { root } = project
   const step = (stage: string, reason: string, action: string, focus: string[] = []) => ({
     milestone: id, goal: scope.goal ?? null, snapshot: report.snapshot,

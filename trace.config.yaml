@@ -8,3 +8,6 @@ milestones:
       - Hosted reporting across multiple repositories
       - Backfilling approvals or task links for earlier commits
     decisions: []
+  M14:
+    title: Export a consistent milestone snapshot
+    goal: Read the same milestone status, decisions, workflow and skill history without running tests or changing the checkout.
