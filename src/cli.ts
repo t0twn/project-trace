@@ -31,6 +31,7 @@ import type { SkillRun } from './skill-runs.ts'
 
 const help = `Usage: project-trace [-C directory] <command> [options]
 
+  observe              Read-only repository observation (observe help)
   init [directory] [--no-commit] [--skill codex|claude]
                        Install OpenSpec/LikeC4 scaffolding and commit it
   validate [--strict] [--base REV]
@@ -507,7 +508,7 @@ async function main() {
   return hasErrors(project) ? 1 : 0
 }
 
-main().then(code => { process.exitCode = code }).catch((error: Error) => {
+(process.argv[2] === "observe" ? import("./observe/cli.ts").then(m => m.observe(process.argv.slice(3))) : main()).then(code => { process.exitCode = code }).catch((error: Error) => {
   console.error(error.message)
   process.exitCode = 2
 })
