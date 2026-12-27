@@ -24,6 +24,8 @@ export function openStore(target?: string) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(dir, 'observe.db'))
   db.exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, repo TEXT, kind TEXT, at TEXT, data TEXT);
+    CREATE INDEX IF NOT EXISTS by_repo ON events(repo,seq);
     CREATE TABLE IF NOT EXISTS repos(id TEXT PRIMARY KEY, root TEXT, ref TEXT, head TEXT, checked TEXT,
       health TEXT DEFAULT 'pending', UNIQUE(root,ref));`)
   return db
@@ -48,12 +50,44 @@ export function revision(repo: Repo) {
     throw Error('Ref unavailable')
   }
 }
+export function record(db: DatabaseSync, id:string, kind:string, data:unknown) {
+  return db.prepare('INSERT INTO events(repo,kind,at,data) VALUES(?,?,?,?)')
+    .run(id,kind,new Date().toISOString(),JSON.stringify(data)).lastInsertRowid
+}
+export function timeline(db:DatabaseSync,id:string,until=Number.MAX_SAFE_INTEGER,limit=100) {
+  const rows = db.prepare('SELECT seq,kind,at,data FROM events WHERE repo=? AND seq<=? ORDER BY seq DESC LIMIT ?')
+    .all(id,until,limit) as {seq:number;kind:string;at:string;data:string}[]
+  return rows.map(row=>({...row,data:JSON.parse(row.data)}))
+}
+function changes(repo:Repo, head:string) {
+  const args = repo.head ? [head,'^'+repo.head] : [head]
+  const ids = git(repo.root,'rev-list','--topo-order','--max-count=2001',...args).trim().split('\n').filter(Boolean)
+  const files = repo.head ? git(repo.root,'diff','--no-ext-diff','--no-textconv','--name-only','-z',repo.head,head)
+    : git(repo.root,'ls-tree','-rz','--name-only',head)
+  const history = git(repo.root,'log','--no-ext-diff','--no-textconv','--format=%H %P %ct','-n','2000',...args)
+    .trim().split('\n').filter(Boolean).map(line=>{
+      const [sha,...parents]=line.split(/ +/)
+      return {sha,time:Number(parents.pop()),parents}
+    })
+  const base = repo.head && git(repo.root,'rev-list','--count',repo.head,'^'+head).trim()
+  return {before:repo.head,head,history,net_paths:files.split('\0').filter(Boolean),
+    truncated:ids.length>2000 || git(repo.root,'rev-parse','--is-shallow-repository').trim()==='true',
+    removed_from_ref:Number(base)}
+}
 export function scan(db: DatabaseSync, repo: Repo) {
   const now = new Date().toISOString()
   try {
     const head = revision(repo)
+    const previous = db.prepare('SELECT * FROM repos WHERE id=?').get(repo.id) as Repo
+    const change = head && head !== previous.head ? changes(previous,head) : null
+    db.exec('BEGIN IMMEDIATE')
+    if (revision(repo)!==head || db.prepare('SELECT head FROM repos WHERE id=?').get(repo.id)?.head!==previous.head)
+      throw Error('Concurrent change')
+    if (change) record(db,repo.id,'ref.observed',change)
     db.prepare("UPDATE repos SET head=?,checked=?,health='ok' WHERE id=?").run(head,now,repo.id)
+    db.exec('COMMIT')
   } catch {
+    if (db.isTransaction) db.exec('ROLLBACK')
     db.prepare("UPDATE repos SET health='stale' WHERE id=?").run(repo.id)
   }
   return db.prepare('SELECT * FROM repos WHERE id=?').get(repo.id) as Repo
