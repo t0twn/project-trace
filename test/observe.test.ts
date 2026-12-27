@@ -56,3 +56,21 @@ test('M2 rewind and repeated transitions survive replay, failures retain last SH
   assert.equal(scan(db,r).health,'stale')
   assert.equal(scan(db,r).head,b)
 })
+
+import {ingestCheck,checks,bridge} from '../src/observe/evidence.ts'
+test('M3 late checks cannot replace retries or bless another revision',async t=>{
+  const {root,db,commit}=fixture(t)
+  const sha=commit('a','1')
+  const repo=scan(db,register(db,root))
+  const data={sha,run:'42',attempt:2,source:'ci',environment:'linux',test:'unit',result:'failed'}
+  ingestCheck(db,repo,data)
+  ingestCheck(db,repo,data)
+  ingestCheck(db,repo,{...data,attempt:1,result:'passed'})
+  assert.throws(()=>ingestCheck(db,repo,{...data,result:'passed'}))
+  assert.throws(()=>ingestCheck(db,repo,{...data,verified:true}))
+  assert.equal(checks(db,repo)[0].result,'failed')
+  await assert.rejects(bridge(db,repo,'M1'))
+  commit('a','2')
+  assert.equal(checks(db,scan(db,repo))[0].revision_match,false)
+  assert.equal(timeline(db,repo.id).length,4)
+})

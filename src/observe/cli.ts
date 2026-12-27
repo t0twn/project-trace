@@ -1,3 +1,4 @@
+import { bridge, ingestCheck, checks } from './evidence.ts'
 import { parseArgs } from 'node:util'
 import { realpathSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -6,10 +7,10 @@ import type { Repo } from './store.ts'
 
 export async function observe(args: string[]) {
   const { positionals: [action,path], values: v } = parseArgs({ args, allowPositionals: true, options: {
-    until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
+    milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
   }})
   if (!action || action === 'help') {
-    console.log('observe add DIR [--ref refs/heads/main] | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
+    console.log('observe add DIR [--ref refs/heads/main] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
     return 0
   }
   const root = action === 'add' ? realpathSync(path) : undefined
@@ -24,6 +25,24 @@ export async function observe(args: string[]) {
       const repos = db.prepare('SELECT * FROM repos WHERE (? IS NULL OR id=?) ORDER BY id')
         .all(v.repo ?? null,v.repo ?? null) as Repo[]
       if (v.repo && !repos.length) throw Error('Unknown repository')
+      if (v.repo && ['check','checks','bridge'].includes(action)) {
+        const repo=repos[0]
+        if (action==='bridge') {
+          if (!v.milestone) throw Error('Missing --milestone')
+          console.log(JSON.stringify(await bridge(db,repo,v.milestone)))
+          return 0
+        }
+        if (action==='check') {
+          let input=''
+          for await (const chunk of process.stdin.setEncoding('utf8')) {
+            input+=chunk
+            if(input.length>8192) throw Error('Input too large')
+          }
+          ingestCheck(db,repo,JSON.parse(input))
+        }
+        console.log(JSON.stringify(checks(db,repo)))
+        return 0
+      }
       if (action==='timeline' && v.repo) {
         console.log(JSON.stringify(timeline(db,v.repo,v.until ? Number(v.until) : undefined)))
         return 0
