@@ -1,3 +1,5 @@
+import { dashboard } from './view.ts'
+import { once } from 'node:events'
 import { bridge, ingestCheck, checks } from './evidence.ts'
 import { parseArgs } from 'node:util'
 import { realpathSync } from 'node:fs'
@@ -7,10 +9,10 @@ import type { Repo } from './store.ts'
 
 export async function observe(args: string[]) {
   const { positionals: [action,path], values: v } = parseArgs({ args, allowPositionals: true, options: {
-    milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
+    port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
   }})
   if (!action || action === 'help') {
-    console.log('observe add DIR [--ref refs/heads/main] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
+    console.log('observe add DIR [--ref refs/heads/main] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
     return 0
   }
   const root = action === 'add' ? realpathSync(path) : undefined
@@ -25,6 +27,14 @@ export async function observe(args: string[]) {
       const repos = db.prepare('SELECT * FROM repos WHERE (? IS NULL OR id=?) ORDER BY id')
         .all(v.repo ?? null,v.repo ?? null) as Repo[]
       if (v.repo && !repos.length) throw Error('Unknown repository')
+      if (action==='serve' && v.repo) {
+        const server=dashboard(db,v.repo).listen(Number(v.port ?? 8788),'127.0.0.1')
+        await once(server,'listening')
+        const address=server.address()
+        if (address && typeof address!=='string') console.log('http://127.0.0.1:'+address.port)
+        await once(server,'close')
+        return 0
+      }
       if (v.repo && ['check','checks','bridge'].includes(action)) {
         const repo=repos[0]
         if (action==='bridge') {

@@ -74,3 +74,21 @@ test('M3 late checks cannot replace retries or bless another revision',async t=>
   assert.equal(checks(db,scan(db,repo))[0].revision_match,false)
   assert.equal(timeline(db,repo.id).length,4)
 })
+
+import {dashboard} from '../src/observe/view.ts'
+import {once} from 'node:events'
+test('M4 loopback dashboard escapes paths and denies writes',async t=>{
+  const {root,db,commit}=fixture(t)
+  commit('<script>','secret body')
+  const repo=scan(db,register(db,root))
+  const server=dashboard(db,repo.id).listen(0,'127.0.0.1')
+  t.after(()=>{server.close()})
+  await once(server,'listening')
+  const address=server.address()
+  assert.ok(address && typeof address!=='string')
+  const url='http://127.0.0.1:'+address.port
+  const html=await (await fetch(url)).text()
+  assert.match(html,/&lt;script&gt;/)
+  assert.doesNotMatch(html,/<script>|secret body/)
+  assert.equal((await fetch(url,{method:'POST'})).status,404)
+})
