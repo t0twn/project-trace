@@ -1,5 +1,7 @@
 # Project Trace
 
+For passive observation of an ordinary Git worktree, use [observe](docs/observe.md). Run `project-trace observe add /path/to/repo`, then `project-trace observe daemon`. Use the returned ID with `project-trace observe serve --repo ID` in another terminal. This path needs no scaffold, hooks, milestone or changes to the developer's prompts. The commands below describe the optional formal workflow.
+
 Project Trace connects OpenSpec behavior, LikeC4 architecture, development tasks, Git and executable test evidence in one queryable graph. It runs locally and can run the same verification commands in CI.
 
 ```mermaid
