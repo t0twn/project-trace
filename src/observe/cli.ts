@@ -1,3 +1,4 @@
+import { collect } from './sources.ts'
 import { decide } from './changes.ts'
 import { model } from './view.ts'
 import { observation } from './protocol.ts'
@@ -12,10 +13,10 @@ import type { Repo } from './store.ts'
 
 export async function observe(args: string[]) {
   const { positionals: [action,path], values: v } = parseArgs({ args, allowPositionals: true, options: {
-    sha:{type:'string'}, target:{type:'string'}, choice:{type:'string'}, since:{type:'string'}, port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
+    architecture:{type:'boolean'},agents:{type:'boolean'},workspace:{type:'boolean'},sha:{type:'string'}, target:{type:'string'}, choice:{type:'string'}, since:{type:'string'}, port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
   }})
   if (!action || action === 'help') {
-    console.log('observe add DIR [--ref refs/heads/main] | link --sha SHA --target idea:ID --choice suggest/confirm/reject | matrix | snapshot/events --repo ID [--since CURSOR] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
+    console.log('observe add DIR [--ref refs/heads/main] | link --sha SHA --target idea:ID --choice suggest/confirm/reject | matrix | snapshot/events --repo ID [--since CURSOR] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan [--architecture --agents --workspace] | daemon [--once] [--repo ID]')
     return 0
   }
   const root = action === 'add' ? realpathSync(path) : undefined
@@ -71,6 +72,7 @@ export async function observe(args: string[]) {
       }
       if (!['status','scan','daemon'].includes(action)) throw Error('Unknown observation command')
       const rows = action === 'status' ? repos : repos.map(repo => scan(db,repo))
+      if (action!=='status') for (const repo of rows) await collect(db,repo,v)
       if (action !== 'daemon' || v.once) {
         console.log(JSON.stringify(rows))
         return rows.some(row => row.health !== 'ok') ? 1 : 0

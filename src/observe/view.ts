@@ -1,3 +1,4 @@
+import { latest } from './sources.ts'
 import { matrix } from './changes.ts'
 import { createServer } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
@@ -11,7 +12,8 @@ export function model(db:DatabaseSync,id:string) {
   const {head,ref,checked}=repo
   const health=checked && Date.now()-Date.parse(checked)>120000 ? 'stale' : repo.health
   const events=timeline(db,id)
-  return {trace:matrix(db,id),id,head,ref,health,events,checks:checks(db,{...repo,health})}
+  const sources=Object.fromEntries(['architecture','agents','workspace','formal.observed'].map(kind=>[kind,latest(db,id,kind)]))
+  return {sources,trace:matrix(db,id),id,head,ref,health,events,checks:checks(db,{...repo,health})}
 }
 function escape(text:unknown) {
   return String(text).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -31,6 +33,8 @@ export function page(db:DatabaseSync,id:string) {
   <code>${escape(view.head ?? 'Empty repository')}</code> · ${escape(view.health)}</header>
   <h2>Checks</h2>${view.checks.map(c=>details(c.test+' · '+c.environment+' · '+c.result+
     (c.revision_match?' · observed SHA':' · historical / stale'),c)).join('') || 'No reported checks'}
+  <h2>Source snapshots</h2>
+  ${Object.entries(view.sources).map(([name,s])=>s?details(name+' · '+s.at+' · '+(s.data.state ?? 'historical'),s.data):'<article>'+escape(name)+' · no observations</article>').join('')}
   <h2>Observed work · candidate groups</h2>
   ${view.trace.groups.map(g=>details(g.anchor.slice(0,9)+' · '+g.members.length+' commits · '+(g.paths[0] ?? 'no paths'),g)).join('')}
   <h2>Trace links</h2>${view.trace.links.map(l=>details(l.target+' · '+l.choice+' · '+l.sha.slice(0,9),l)).join('') || 'No recorded links'}

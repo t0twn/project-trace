@@ -127,3 +127,23 @@ test('M6 shared paths cluster without swallowing unrelated work; rejection survi
   assert.throws(()=>decide(db,repo,'fake','idea:7','confirm'))
   assert.deepEqual(matrix(db,repo.id).groups,groups)
 })
+
+import {mkdirSync} from 'node:fs'
+import {collect,latest} from '../src/observe/sources.ts'
+test('M7 static import edges, tracked paths and pseudonymous sessions stay separate',async t=>{
+  const {root,db,commit}=fixture(t)
+  commit('main.ts',"import { api } from './api.ts'")
+  const repo=scan(db,register(db,root))
+  const dir=join(root,'.project-trace','activity')
+  mkdirSync(dir,{recursive:true})
+  writeFileSync(join(dir,'a.json'),JSON.stringify({client:'codex',session:'private-id',event:'SessionStart',at:new Date().toISOString()}))
+  writeFileSync(join(root,'main.ts'),'secret draft')
+  const options={architecture:true,agents:true,workspace:true}
+  await collect(db,repo,options)
+  await collect(db,repo,options)
+  assert.equal(timeline(db,repo.id).length,4)
+  assert.deepEqual(latest(db,repo.id,'architecture')?.data.items,[{file:'main.ts',module:'./api.ts'}])
+  assert.deepEqual(latest(db,repo.id,'workspace')?.data.items,['main.ts'])
+  assert.equal(latest(db,repo.id,'agents')?.data.items[0].client,'codex')
+  assert.doesNotMatch(JSON.stringify(timeline(db,repo.id)),/private-id|secret draft/)
+})
