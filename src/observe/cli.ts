@@ -1,3 +1,5 @@
+import { decide } from './changes.ts'
+import { model } from './view.ts'
 import { observation } from './protocol.ts'
 import { dashboard } from './view.ts'
 import { once } from 'node:events'
@@ -10,10 +12,10 @@ import type { Repo } from './store.ts'
 
 export async function observe(args: string[]) {
   const { positionals: [action,path], values: v } = parseArgs({ args, allowPositionals: true, options: {
-    since:{type:'string'}, port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
+    sha:{type:'string'}, target:{type:'string'}, choice:{type:'string'}, since:{type:'string'}, port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
   }})
   if (!action || action === 'help') {
-    console.log('observe add DIR [--ref refs/heads/main] | snapshot/events --repo ID [--since CURSOR] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
+    console.log('observe add DIR [--ref refs/heads/main] | link --sha SHA --target idea:ID --choice suggest/confirm/reject | matrix | snapshot/events --repo ID [--since CURSOR] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
     return 0
   }
   const root = action === 'add' ? realpathSync(path) : undefined
@@ -28,6 +30,11 @@ export async function observe(args: string[]) {
       const repos = db.prepare('SELECT * FROM repos WHERE (? IS NULL OR id=?) ORDER BY id')
         .all(v.repo ?? null,v.repo ?? null) as Repo[]
       if (v.repo && !repos.length) throw Error('Unknown repository')
+      if(v.repo && (action==='matrix' || action==='link')){
+        if(action==='link') decide(db,repos[0],v.sha ?? '',v.target ?? '',v.choice ?? '')
+        console.log(JSON.stringify(model(db,v.repo).trace))
+        return 0
+      }
       if (v.repo && (action==='snapshot' || action==='events')) {
         console.log(JSON.stringify(observation(db,v.repo,v.since,action==='events')))
         return 0

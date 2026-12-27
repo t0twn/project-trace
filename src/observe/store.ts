@@ -1,3 +1,4 @@
+import { commits } from './changes.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -64,11 +65,7 @@ function changes(repo:Repo, head:string) {
   const ids = git(repo.root,'rev-list','--topo-order','--max-count=2001',...args).trim().split('\n').filter(Boolean)
   const files = repo.head ? git(repo.root,'diff','--no-ext-diff','--no-textconv','--name-only','-z',repo.head,head)
     : git(repo.root,'ls-tree','-rz','--name-only',head)
-  const history = git(repo.root,'log','--no-ext-diff','--no-textconv','--format=%H %P %ct','-n','2000',...args)
-    .trim().split('\n').filter(Boolean).map(line=>{
-      const [sha,...parents]=line.split(/ +/)
-      return {sha,time:Number(parents.pop()),parents}
-    })
+  const history = commits(repo.root,args)
   const base = repo.head && git(repo.root,'rev-list','--count',repo.head,'^'+head).trim()
   return {before:repo.head,head,history,net_paths:files.split('\0').filter(Boolean),
     truncated:ids.length>2000 || git(repo.root,'rev-parse','--is-shallow-repository').trim()==='true',

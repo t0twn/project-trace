@@ -111,3 +111,19 @@ test('M5 consumer refreshes on evidence at unchanged HEAD, rejects cross scope',
   assert.ok(!('verified' in second) && !('accepted' in second))
   assert.throws(()=>observation(db,register(db,root,'HEAD').id,second.cursor),/scope/)
 })
+
+import {matrix,decide} from '../src/observe/changes.ts'
+test('M6 shared paths cluster without swallowing unrelated work; rejection survives replay',t=>{
+  const {root,db,commit}=fixture(t)
+  const a=commit('a','one')
+  commit('a','two')
+  commit('b','three')
+  const repo=scan(db,register(db,root))
+  const groups=matrix(db,repo.id).groups
+  assert.deepEqual(groups.map(g=>g.members.length),[1,2])
+  decide(db,repo,a,'idea:7','reject')
+  decide(db,repo,a,'idea:7','suggest')
+  assert.equal(matrix(db,repo.id).links[0].choice,'reject')
+  assert.throws(()=>decide(db,repo,'fake','idea:7','confirm'))
+  assert.deepEqual(matrix(db,repo.id).groups,groups)
+})
