@@ -92,3 +92,22 @@ test('M4 loopback dashboard escapes paths and denies writes',async t=>{
   assert.doesNotMatch(html,/<script>|secret body/)
   assert.equal((await fetch(url,{method:'POST'})).status,404)
 })
+
+import {observation} from '../src/observe/protocol.ts'
+test('M5 consumer refreshes on evidence at unchanged HEAD, rejects cross scope',t=>{
+  const {root,db,commit}=fixture(t)
+  const sha=commit('a','1')
+  const r=scan(db,register(db,root))
+  const first=observation(db,r.id)
+  assert.ok('observation' in first)
+  assert.equal('root' in first.observation,false)
+  scan(db,r)
+  assert.equal(observation(db,r.id,first.cursor).changed,false)
+  ingestCheck(db,r,{source:'ci',run:'1',attempt:1,sha,test:'unit',environment:'mac',result:'passed'})
+  const event=observation(db,r.id,first.cursor,true)
+  assert.ok(event.changed && !('observation' in event))
+  const second=observation(db,r.id,first.cursor)
+  assert.equal(second.cursor,event.cursor)
+  assert.ok(!('verified' in second) && !('accepted' in second))
+  assert.throws(()=>observation(db,register(db,root,'HEAD').id,second.cursor),/scope/)
+})

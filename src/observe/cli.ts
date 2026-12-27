@@ -1,3 +1,4 @@
+import { observation } from './protocol.ts'
 import { dashboard } from './view.ts'
 import { once } from 'node:events'
 import { bridge, ingestCheck, checks } from './evidence.ts'
@@ -9,10 +10,10 @@ import type { Repo } from './store.ts'
 
 export async function observe(args: string[]) {
   const { positionals: [action,path], values: v } = parseArgs({ args, allowPositionals: true, options: {
-    port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
+    since:{type:'string'}, port:{type:'string'}, milestone:{type:'string'}, until:{type:'string'}, ref:{type:'string'}, repo:{type:'string'}, once:{type:'boolean'}, json:{type:'boolean'}
   }})
   if (!action || action === 'help') {
-    console.log('observe add DIR [--ref refs/heads/main] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
+    console.log('observe add DIR [--ref refs/heads/main] | snapshot/events --repo ID [--since CURSOR] | serve --repo ID [--port 8788] | bridge --milestone ID | check (stdin) | checks | timeline --repo ID [--until SEQ] | status | scan | daemon [--once] [--repo ID]')
     return 0
   }
   const root = action === 'add' ? realpathSync(path) : undefined
@@ -27,6 +28,10 @@ export async function observe(args: string[]) {
       const repos = db.prepare('SELECT * FROM repos WHERE (? IS NULL OR id=?) ORDER BY id')
         .all(v.repo ?? null,v.repo ?? null) as Repo[]
       if (v.repo && !repos.length) throw Error('Unknown repository')
+      if (v.repo && (action==='snapshot' || action==='events')) {
+        console.log(JSON.stringify(observation(db,v.repo,v.since,action==='events')))
+        return 0
+      }
       if (action==='serve' && v.repo) {
         const server=dashboard(db,v.repo).listen(Number(v.port ?? 8788),'127.0.0.1')
         await once(server,'listening')
